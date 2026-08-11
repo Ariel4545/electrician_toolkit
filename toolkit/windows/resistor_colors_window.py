@@ -4,6 +4,7 @@ from typing import Optional, List, Tuple
 
 import customtkinter as ctk
 from tkinter import filedialog
+from toolkit.windows.smart_entry import SmartEntry
 try:
     from PIL import Image
     import io
@@ -229,8 +230,6 @@ class resistor_colors_window(ctk.CTkToplevel):
         # Fix the bug by instantiating reverse_title first
         self.reverse_title = ctk.CTkLabel(self.reverse_frame, text="Reverse Band Search", font=ctk.CTkFont(weight="bold"))
         self.reverse_title.grid(row=0, column=0, columnspan=8, sticky="w", padx=6, pady=(6, 2))
-        
-        from toolkit.windows.smart_entry import SmartEntry
 
         ctk.CTkLabel(self.reverse_frame, text="Target (Ω):").grid(row=1, column=0, sticky="e", padx=6, pady=4)
         self.reverse_value_entry = SmartEntry(self.reverse_frame, textvariable=self.reverse_value_text, min_val=0)

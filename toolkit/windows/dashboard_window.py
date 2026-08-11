@@ -1,15 +1,13 @@
 import customtkinter as ctk
-import tkinter as tk
-import os
-import time
+from tkinter import messagebox
 
 # Import active tools
-from windows.ohms_law_window import ohms_law_window
-from windows.power_calculator_window import power_calculator_window
-from windows.resistor_colors_window import resistor_colors_window
-from windows.voltage_drop_window import voltage_drop_window
-from windows.equivalent_resistance_window import equivalent_resistance_window
-from windows.voltage_divider_window import voltage_divider_window
+from toolkit.windows.ohms_law_window import ohms_law_window
+from toolkit.windows.power_calculator_window import power_calculator_window
+from toolkit.windows.resistor_colors_window import resistor_colors_window
+from toolkit.windows.voltage_drop_window import voltage_drop_window
+from toolkit.windows.equivalent_resistance_window import equivalent_resistance_window
+from toolkit.windows.voltage_divider_window import voltage_divider_window
 
 class ToolCard(ctk.CTkFrame):
     def __init__(self, master, title, desc, icon, command):
@@ -188,7 +186,7 @@ class DashboardWindow(ctk.CTk):
             win = tool_cls(self)
             win.focus()
         except Exception as e:
-            tk.messagebox.showerror("Error", f"Failed to open tool: {e}")
+            messagebox.showerror("Error", f"Failed to open tool: {e}")
             
     def open_workbench(self):
         self.show_feature_coming_soon("Workbench Simulator")

@@ -1,11 +1,11 @@
 import math
 import customtkinter as ctk
 from tkinter import messagebox
-from utils.electric_utils import (
+from toolkit.utils.electric_utils import (
     awg_reference_map, awg_order_desc, get_awg_label, parse_awg_label,
     safe_float, copy_text_to_clipboard, show_error_dialog
 )
-from windows.tool_window import tool_window
+from toolkit.windows.tool_window import tool_window
 
 
 class voltage_drop_window(tool_window):

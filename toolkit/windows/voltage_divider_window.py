@@ -2,8 +2,9 @@
 import tkinter as tk
 import customtkinter as ctk
 import math
-from windows.tool_window import tool_window
-from utils.parsing import parse_value, format_value
+from toolkit.windows.tool_window import tool_window
+from toolkit.windows.smart_entry import SmartEntry
+from toolkit.utils.parsing import parse_value, format_value
 from tkinter import filedialog
 try:
     from PIL import Image
@@ -46,8 +47,6 @@ class voltage_divider_window(tool_window):
         self.fwd_current = ctk.StringVar(value="---")
         self.fwd_p1 = ctk.StringVar(value="---")
         self.fwd_p2 = ctk.StringVar(value="---")
-        
-        from windows.smart_entry import SmartEntry
 
         # Inputs
         ctk.CTkLabel(t, text="Source Voltage (Vin):").grid(row=0, column=0, padx=5, pady=5, sticky='e')
@@ -130,8 +129,6 @@ class voltage_divider_window(tool_window):
         # Vars
         self.rev_vin = ctk.StringVar()
         self.rev_vout = ctk.StringVar()
-        
-        from windows.smart_entry import SmartEntry
 
         # Inputs
         ctk.CTkLabel(t, text="Source Voltage (Vin):").grid(row=0, column=0, padx=5, pady=5, sticky='e')

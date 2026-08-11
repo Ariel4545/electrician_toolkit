@@ -1,7 +1,7 @@
 import re
 import customtkinter as ctk
-from utils.electric_utils import format_si_unit, copy_text_to_clipboard, show_error_dialog
-from windows.tool_window import tool_window
+from toolkit.utils.electric_utils import format_si_unit, copy_text_to_clipboard, show_error_dialog
+from toolkit.windows.tool_window import tool_window
 
 
 class equivalent_resistance_window(tool_window):
