@@ -65,6 +65,13 @@ class DashboardWindow(ctk.CTk):
         self.main_frame.grid(row=0, column=1, sticky="nsew")
         self.main_frame.grid_columnconfigure(0, weight=1)
 
+        # Views are built once and swapped with grid_remove/grid rather than being
+        # destroyed and rebuilt on every sidebar click.
+        self.views = {}
+        self.current_view = None
+        # One live window per tool; a second click refocuses instead of duplicating.
+        self.open_windows = {}
+
         self.show_dashboard()
 
     def _init_sidebar(self):
@@ -87,19 +94,34 @@ class DashboardWindow(ctk.CTk):
                           hover_color=("gray80", "gray25"))
         btn.grid(row=row, column=0, padx=10, pady=2, sticky="ew")
 
-    def show_dashboard(self):
-        for widget in self.main_frame.winfo_children():
-            widget.destroy()
+    def _show_view(self, name, builder):
+        """Reveal a cached view, building it on first use."""
+        if self.current_view is not None and self.current_view in self.views:
+            self.views[self.current_view].grid_remove()
+        if name not in self.views:
+            view = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+            view.grid_columnconfigure(0, weight=1)
+            self.views[name] = view
+            builder(view)
+        self.views[name].grid(row=0, column=0, sticky="nsew")
+        self.current_view = name
 
+    def show_dashboard(self):
+        self._show_view("dashboard", self._build_dashboard)
+
+    def show_settings(self):
+        self._show_view("settings", self._build_settings)
+
+    def _build_dashboard(self, parent):
         # Hero Banner
-        hero = ctk.CTkFrame(self.main_frame, fg_color=("#3B8ED0", "#1F6AA5"), corner_radius=10)
+        hero = ctk.CTkFrame(parent, fg_color=("#3B8ED0", "#1F6AA5"), corner_radius=10)
         hero.grid(row=0, column=0, padx=30, pady=30, sticky="ew")
         
         ctk.CTkLabel(hero, text="Welcome to Electrician Toolkit MVP", font=ctk.CTkFont(size=26, weight="bold"), text_color="white").pack(anchor="w", padx=30, pady=(30, 5))
         ctk.CTkLabel(hero, text="Design, Simulate, and Calculate. Start with our core stable tools.", font=ctk.CTkFont(size=14), text_color="#E0E0E0").pack(anchor="w", padx=30, pady=(0, 30))
 
         # Content Grid
-        content = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+        content = ctk.CTkFrame(parent, fg_color="transparent")
         content.grid(row=1, column=0, padx=30, sticky="nsew")
         
         # Tools Tabs
@@ -181,23 +203,33 @@ class DashboardWindow(ctk.CTk):
         if isinstance(tool_cls, str):
             self.show_feature_coming_soon(title)
             return
-            
+
+        # Reuse the window if this tool is already open instead of stacking duplicates
+        existing = self.open_windows.get(title)
+        try:
+            if existing is not None and existing.winfo_exists():
+                existing.deiconify()
+                existing.lift()
+                existing.focus()
+                return
+        except Exception:
+            pass
+
         try:
             win = tool_cls(self)
+            self.open_windows[title] = win
             win.focus()
         except Exception as e:
+            self.open_windows.pop(title, None)
             messagebox.showerror("Error", f"Failed to open tool: {e}")
             
     def open_workbench(self):
         self.show_feature_coming_soon("Workbench Simulator")
 
-    def show_settings(self):
-        for widget in self.main_frame.winfo_children():
-            widget.destroy()
-            
-        ctk.CTkLabel(self.main_frame, text="Settings", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w", padx=30, pady=30)
-        
-        frame = ctk.CTkFrame(self.main_frame, fg_color=("white", "gray17"))
+    def _build_settings(self, parent):
+        ctk.CTkLabel(parent, text="Settings", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w", padx=30, pady=30)
+
+        frame = ctk.CTkFrame(parent, fg_color=("white", "gray17"))
         frame.pack(fill="x", padx=30)
         
         row1 = ctk.CTkFrame(frame, fg_color="transparent")

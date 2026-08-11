@@ -3,6 +3,7 @@ from typing import Optional, List
 import customtkinter as ctk
 from tkinter import filedialog
 from toolkit.windows.smart_entry import SmartEntry
+from toolkit.windows.tool_window import tool_window
 from toolkit.utils.resistor_codes import (
     digit_colors, multiplier_colors, tolerance_colors, tempco_colors,
     color_names, hex_from_name, format_ohms_si, tolerance_bounds,
@@ -15,14 +16,9 @@ try:
 except ImportError:
     HAS_PIL = False
 
-class resistor_colors_window(ctk.CTkToplevel):
+class resistor_colors_window(tool_window):
     def __init__(self, master_root):
-        super().__init__(master_root)
-        self.title("Resistor Calculator")
-        self.geometry("900x600")
-        self.minsize(720, 500)
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(0, weight=1)
+        super().__init__(master_root, "Resistor Calculator", "900x600")
 
         # state
         self.auto_compute_enabled = ctk.BooleanVar(value=True)
@@ -38,6 +34,7 @@ class resistor_colors_window(ctk.CTkToplevel):
 
         self._on_change_after: Optional[str] = None
         self._smd_change_after: Optional[str] = None
+        self._resize_after: Optional[str] = None
 
         # Tabview
         self.tab_ctrl = ctk.CTkTabview(self)
@@ -244,13 +241,15 @@ class resistor_colors_window(ctk.CTkToplevel):
         def add_selector(label_text: str, values: List[str], default_idx: int = 0) -> ctk.CTkComboBox:
             nonlocal row
             ctk.CTkLabel(self._selectors_inner, text=label_text).grid(row=row, column=0, sticky="e", padx=6, pady=4)
-            cb = ctk.CTkComboBox(self._selectors_inner, values=values, state="readonly")
+            # CTkComboBox is not a ttk.Combobox and never emits <<ComboboxSelected>>,
+            # so the selection callback has to go through its own command hook.
+            cb = ctk.CTkComboBox(self._selectors_inner, values=values, state="readonly",
+                                 command=lambda _value=None: self._on_any_change())
             cb.grid(row=row, column=1, sticky="we", padx=6, pady=4)
             try:
                 cb.set(values[default_idx])
             except Exception:
                 pass
-            cb.bind("<<ComboboxSelected>>", lambda _e: self._on_any_change())
             self.band_option_widgets.append(cb)
             row += 1
             return cb
@@ -534,12 +533,20 @@ class resistor_colors_window(ctk.CTkToplevel):
             pass
 
     def _install_responsive_layout(self):
-        def _on_resize(_e=None):
+        # <Configure> fires on every pixel of a resize drag, so coalesce the events and
+        # skip the widget churn entirely when the computed wrap width has not moved.
+        self._last_wraplength = None
+
+        def _apply_wraplength():
+            self._resize_after = None
             try:
                 width = self.winfo_width()
             except Exception:
                 width = 800
             wrap = max(260, int(width * 0.45))
+            if wrap == self._last_wraplength:
+                return
+            self._last_wraplength = wrap
             for attr in ("header_label", "info_label", "footer_note", "reverse_title", "reverse_found_label"):
                 try:
                     lbl = getattr(self, attr, None)
@@ -548,9 +555,20 @@ class resistor_colors_window(ctk.CTkToplevel):
                 except Exception:
                     pass
 
+        def _on_resize(_e=None):
+            try:
+                if self._resize_after is not None:
+                    self.after_cancel(self._resize_after)
+            except Exception:
+                pass
+            try:
+                self._resize_after = self.after(80, _apply_wraplength)
+            except Exception:
+                pass
+
         try:
             self.bind("<Configure>", _on_resize)
-            _on_resize()
+            _apply_wraplength()
         except Exception:
             pass
 

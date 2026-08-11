@@ -126,17 +126,29 @@ class power_calculator_window(tool_window):
         self.result_label = ctk.CTkLabel(self.content_frame, text='Result: ')
         self.result_label.grid(row=8, column=0, columnspan=2, sticky='w', padx=6, pady=(6, 4))
 
+        # Power triangle canvas: built up front so it takes part in the layout from the
+        # start and reflows with the window instead of appearing on the first compute.
+        self.canvas_frame = ctk.CTkFrame(self.content_frame)
+        self.canvas_frame.grid(row=9, column=0, columnspan=2, sticky='nsew', padx=6, pady=6)
+        self.canvas = ctk.CTkCanvas(self.canvas_frame, bg='#1e1e1e', highlightthickness=0, height=200)
+        self.canvas.pack(fill='both', expand=True)
+        self.canvas.bind('<Configure>', lambda event: self._redraw_power_triangle())
+        self.content_frame.grid_rowconfigure(9, weight=1)
+
+        # last solved triangle, so a resize can repaint without recomputing
+        self._triangle_values = None
+
         self.details_textbox = ctk.CTkTextbox(self.content_frame, height=160)
-        self.details_textbox.grid(row=9, column=0, columnspan=2, sticky='nsew', padx=6, pady=(0, 6))
+        self.details_textbox.grid(row=10, column=0, columnspan=2, sticky='nsew', padx=6, pady=(0, 6))
 
         self.breaker_label = ctk.CTkLabel(self.content_frame, text='')
-        self.breaker_label.grid(row=10, column=0, columnspan=2, sticky='w', padx=6, pady=(0, 4))
+        self.breaker_label.grid(row=11, column=0, columnspan=2, sticky='w', padx=6, pady=(0, 4))
 
         self.note_label = ctk.CTkLabel(
             self.content_frame,
             text='Notes: AC 3φ assumes line-to-line voltage (√3 V I). Efficiency (if < 1) inflates input power: Pin = P/η.'
         )
-        self.note_label.grid(row=11, column=0, columnspan=2, sticky='w', padx=6, pady=(0, 4))
+        self.note_label.grid(row=12, column=0, columnspan=2, sticky='w', padx=6, pady=(0, 4))
 
         # binds
         try:
@@ -242,7 +254,7 @@ class power_calculator_window(tool_window):
             reactive_squared = max(apparent_va * apparent_va - real_watts * real_watts, 0.0)
             reactive_var = math.sqrt(reactive_squared)
         else:
-            apparent_va = 1.732 * voltage_value * current_value
+            apparent_va = math.sqrt(3.0) * voltage_value * current_value
             real_watts = apparent_va * pf_value
             reactive_squared = max(apparent_va * apparent_va - real_watts * real_watts, 0.0)
             reactive_var = math.sqrt(reactive_squared)
@@ -259,7 +271,7 @@ class power_calculator_window(tool_window):
         try:
             rate = float(self.rate_text.get())
             hours = float(self.hours_text.get())
-        except:
+        except Exception:
             rate = 0.15
             hours = 24.0
             
@@ -311,20 +323,14 @@ class power_calculator_window(tool_window):
         self._draw_power_triangle(real_watts, reactive_var, apparent_va, pf_value)
 
     def _draw_power_triangle(self, P, Q, S, pf):
-        if not hasattr(self, 'canvas'):
-            self.canvas_frame = ctk.CTkFrame(self.content_frame)
-            self.canvas_frame.grid(row=9, column=0, columnspan=2, sticky='nsew', padx=6, pady=6)
-            
-            self.details_textbox.grid(row=10, column=0, columnspan=2)
-            self.breaker_label.grid(row=11, column=0, columnspan=2)
-            self.note_label.grid(row=12, column=0, columnspan=2)
-            
-            self.canvas = ctk.CTkCanvas(self.canvas_frame, bg="#1e1e1e", highlightthickness=0, height=200)
-            self.canvas.pack(fill="both", expand=True)
-            
-            self.content_frame.grid_rowconfigure(9, weight=1)
-            self.content_frame.grid_rowconfigure(10, weight=0)
-        
+        self._triangle_values = (P, Q, S, pf)
+        self._redraw_power_triangle()
+
+    def _redraw_power_triangle(self):
+        if self._triangle_values is None:
+            return
+        P, Q, S, pf = self._triangle_values
+
         self.canvas.delete("all")
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
@@ -382,10 +388,10 @@ class power_calculator_window(tool_window):
         self.apparent_power_text.set('')
         self.result_label.configure(text='Result: ')
         self.breaker_label.configure(text='')
+        self._triangle_values = None
         try:
             self.details_textbox.delete('1.0', 'end')
-            if hasattr(self, 'canvas'):
-                self.canvas.delete("all")
+            self.canvas.delete("all")
         except Exception:
             pass
 
@@ -416,7 +422,7 @@ class power_calculator_window(tool_window):
             messagebox.showerror("Error", "PIL (Pillow) library is required to save images.")
             return
 
-        if not hasattr(self, 'canvas') or not self.canvas.winfo_exists():
+        if self._triangle_values is None or not self.canvas.winfo_exists():
             messagebox.showwarning("Warning", "No Power Triangle to save. Perform an AC calculation first.")
             return
 

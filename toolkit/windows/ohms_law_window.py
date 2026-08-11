@@ -28,6 +28,7 @@ class ohms_law_window(tool_window):
         # state
         self.auto_compute_enabled = ctk.BooleanVar(value=False)
         self._traces = []
+        self._compute_after = None
 
         # inputs
         self.voltage_value_text = ctk.StringVar()
@@ -100,7 +101,7 @@ class ohms_law_window(tool_window):
         self.canvas_frame.grid(row=9, column=0, columnspan=3, sticky='nsew', padx=6, pady=6)
         self.canvas = ctk.CTkCanvas(self.canvas_frame, bg="#1e1e1e", highlightthickness=0, height=200)
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", lambda e: self._draw_triangle())
+        self.canvas.bind("<Configure>", lambda e: self._draw_wheel())
 
         # footer actions
         self.footer_row = ctk.CTkFrame(self.content_frame)
@@ -127,7 +128,7 @@ class ohms_law_window(tool_window):
             pass
             
         # init draw
-        self.after(100, self._draw_triangle)
+        self.after(100, self._draw_wheel)
 
     def toggle_auto_compute(self):
         # remove existing traces
@@ -151,15 +152,25 @@ class ohms_law_window(tool_window):
             except Exception:
                 pass
 
-    def _draw_triangle(self, highlight=None):
-        """Fixes the advanced codebase bug where _draw_triangle was called but only _draw_wheel existed"""
-        self._draw_wheel(highlight)
-
     def _on_input_change(self, *args):
         if getattr(self, 'suppress_trace', False):
             return
-        if self.auto_compute_enabled.get():
+        if not self.auto_compute_enabled.get():
+            return
+        # Coalesce keystrokes: a full solve plus a wheel repaint per character is wasteful
+        try:
+            if self._compute_after is not None:
+                self.after_cancel(self._compute_after)
+        except Exception:
+            pass
+        try:
+            self._compute_after = self.after(120, self._compute_from_trace)
+        except Exception:
             self.compute_ohms_law()
+
+    def _compute_from_trace(self):
+        self._compute_after = None
+        self.compute_ohms_law()
 
     def compute_ohms_law(self):
         self.status_label.configure(text='')
@@ -180,7 +191,7 @@ class ohms_law_window(tool_window):
         if sum(value is not None for value in (voltage_value, current_value, resistance_value, power_value)) < 2:
             self.set_output_text('')
             self.status_label.configure(text='Please enter any two valid values to compute the rest.')
-            self._draw_triangle()
+            self._draw_wheel()
             return
 
         try:
@@ -265,11 +276,11 @@ class ohms_law_window(tool_window):
             self.set_output_text('\n'.join(lines))
             
             # Pass what was calculated to draw function
-            self._draw_triangle(highlight=calculated_vars)
+            self._draw_wheel(highlight=calculated_vars)
             
         except Exception as compute_error:
             self.status_label.configure(text=str(compute_error))
-            self._draw_triangle()
+            self._draw_wheel()
      
     def _draw_wheel(self, highlight=None):
         if highlight is None: highlight = []
@@ -335,7 +346,7 @@ class ohms_law_window(tool_window):
             variable_ref.set('')
         self.set_output_text('')
         self.status_label.configure(text='')
-        self._draw_triangle()
+        self._draw_wheel()
 
     def fill_example_values(self):
         self.clear_all_fields()

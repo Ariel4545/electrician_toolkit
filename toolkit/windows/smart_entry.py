@@ -77,6 +77,6 @@ class SmartEntry(ctk.CTkEntry):
                 return None
             try:
                 return parse_value(text) if self.si else float(text)
-            except:
+            except Exception:
                 return None
         return None
