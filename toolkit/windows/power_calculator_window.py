@@ -3,14 +3,9 @@ import customtkinter as ctk
 from toolkit.utils.electric_utils import show_error_dialog, round_up_breaker_amps
 from toolkit.utils.parsing import parse_value, format_value
 from toolkit.windows.tool_window import tool_window
-from tkinter import filedialog, messagebox
-import os
-
-try:
-    from PIL import Image
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
+from toolkit.canvas.canvas_view import diagram_canvas
+from toolkit.canvas.export import save_canvas_image
+from tkinter import messagebox
 
 from toolkit.windows.smart_entry import SmartEntry
 
@@ -130,9 +125,9 @@ class power_calculator_window(tool_window):
         # start and reflows with the window instead of appearing on the first compute.
         self.canvas_frame = ctk.CTkFrame(self.content_frame)
         self.canvas_frame.grid(row=9, column=0, columnspan=2, sticky='nsew', padx=6, pady=6)
-        self.canvas = ctk.CTkCanvas(self.canvas_frame, bg='#1e1e1e', highlightthickness=0, height=200)
+        self.canvas = diagram_canvas(self.canvas_frame, redraw_handler=self._redraw_power_triangle,
+                                     height=200)
         self.canvas.pack(fill='both', expand=True)
-        self.canvas.bind('<Configure>', lambda event: self._redraw_power_triangle())
         self.content_frame.grid_rowconfigure(9, weight=1)
 
         # last solved triangle, so a resize can repaint without recomputing
@@ -332,52 +327,62 @@ class power_calculator_window(tool_window):
         P, Q, S, pf = self._triangle_values
 
         self.canvas.delete("all")
+        if not self.canvas.is_ready():
+            return
+
+        palette = self.canvas.palette
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
-        if w < 50: return
 
         mode = self.power_type_text.get()
         if mode == 'DC':
-            self.canvas.create_text(w/2, h/2, text="Power Triangle is for AC modes", fill="#666666")
+            self.canvas.create_text(w/2, h/2, text="Power Triangle is for AC modes", fill=palette['muted'])
             return
-            
+
         if P is None or Q is None:
             return
 
         max_val = max(P, Q, S, 1.0)
-        pad = 40
-        avail_w = w - 2*pad
-        avail_h = h - 2*pad
-        
+        # Leave room on the right and below for the Q and P captions
+        pad_left, pad_right, pad_top, pad_bottom = 46, 92, 34, 40
+        avail_w = max(w - pad_left - pad_right, 40)
+        avail_h = max(h - pad_top - pad_bottom, 40)
+
         scale = min(avail_w, avail_h) / max_val if max_val > 0 else 1
-        
-        ox = pad
-        oy = h - pad
-        
+
+        ox = pad_left
+        oy = h - pad_bottom
+
         px = ox + P * scale
         qy = oy - Q * scale
-        
-        c_p = "#2ecc71"
-        c_q = "#e74c3c"
-        c_s = "#f1c40f"
-        
+
+        c_p = palette['ok']
+        c_q = palette['error']
+        c_s = palette['highlight']
+
         # Draw P vector
         self.canvas.create_line(ox, oy, px, oy, fill=c_p, width=3, arrow="last")
-        self.canvas.create_text((ox+px)/2, oy+15, text=f"P={format_value(P,'W')}", fill=c_p)
-        
+        self.canvas.create_text((ox+px)/2, oy+16, text=f"P={format_value(P,'W')}", fill=c_p,
+                                font=("Arial", 9, "bold"))
+
         # Draw Q vector
         self.canvas.create_line(px, oy, px, qy, fill=c_q, width=3, arrow="last")
-        self.canvas.create_text(px+10, (oy+qy)/2, text=f"Q={format_value(Q,'var')}", fill=c_q, anchor="w")
-        
-        # Draw S vector
+        self.canvas.create_text(px+8, (oy+qy)/2, text=f"Q={format_value(Q,'var')}", fill=c_q,
+                                anchor="w", font=("Arial", 9, "bold"))
+
+        # Draw S vector, captioned above the hypotenuse so it clears the P arrow
         self.canvas.create_line(ox, oy, px, qy, fill=c_s, width=3, arrow="last")
-        self.canvas.create_text((ox+px)/2 - 10, (oy+qy)/2 - 10, text=f"S={format_value(S,'VA')}", fill=c_s, anchor="se")
-        
+        self.canvas.create_text((ox+px)/2 - 6, (oy+qy)/2 - 12, text=f"S={format_value(S,'VA')}",
+                                fill=c_s, anchor="se", font=("Arial", 9, "bold"))
+
         # Angle phi
         if S > 0:
-            phi_deg = math.acos(min(1.0, max(-1.0, P/S))) * 180.0 / math.pi
-            self.canvas.create_text(ox+30, oy-10, text=f"φ={phi_deg:.1f}°", fill="#aaaaaa", anchor="w")
-            self.canvas.create_arc(ox-20, oy-20, ox+20, oy+20, start=0, extent=phi_deg, style="arc", outline="#aaaaaa")
+            phi_deg = math.degrees(math.acos(min(1.0, max(-1.0, P/S))))
+            self.canvas.create_arc(ox-24, oy-24, ox+24, oy+24, start=0, extent=phi_deg,
+                                   style="arc", outline=palette['label'])
+            # keep the angle caption below the P axis so it never crosses the hypotenuse
+            self.canvas.create_text(ox+30, oy+30, text=f"φ={phi_deg:.1f}°  PF={pf:.3f}",
+                                    fill=palette['label'], anchor="w", font=("Arial", 9))
 
     def clear_all_fields(self):
         self.voltage_value_text.set('')
@@ -418,10 +423,6 @@ class power_calculator_window(tool_window):
             show_error_dialog(str(copy_error))
 
     def save_plot_image(self):
-        if not HAS_PIL:
-            messagebox.showerror("Error", "PIL (Pillow) library is required to save images.")
-            return
-
         if self._triangle_values is None or not self.canvas.winfo_exists():
             messagebox.showwarning("Warning", "No Power Triangle to save. Perform an AC calculation first.")
             return
@@ -430,21 +431,4 @@ class power_calculator_window(tool_window):
              messagebox.showwarning("Warning", "Power Triangle is not available in DC mode.")
              return
 
-        file_path = filedialog.asksaveasfilename(
-            defaultextension=".png",
-            filetypes=[("PNG files", "*.png"), ("All files", "*.*")],
-            title="Save Power Triangle"
-        )
-        if not file_path:
-            return
-
-        try:
-            ps_data = self.canvas.postscript(colormode='color')
-            import io
-            ps_io = io.BytesIO(ps_data.encode('utf-8'))
-            img = Image.open(ps_io)
-            img.load()
-            img.save(file_path, 'png')
-            messagebox.showinfo("Success", f"Plot saved to {os.path.basename(file_path)}")
-        except Exception as e:
-            messagebox.showerror("Error", f"Failed to save plot: {e}")
+        save_canvas_image(self.canvas, self, "Save Power Triangle", 'power_triangle')

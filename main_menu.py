@@ -11,7 +11,7 @@ sys.path.insert(0, current_dir)
 
 def main():
     try:
-        import customtkinter as ctk
+        import customtkinter  # noqa: F401  (import is the availability check)
     except ImportError:
         root = tk.Tk()
         root.withdraw()

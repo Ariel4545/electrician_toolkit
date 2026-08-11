@@ -6,6 +6,9 @@ from toolkit.utils.electric_utils import (
     compute_drop_values, compute_max_one_way_length_for_target, phase_multiplier
 )
 from toolkit.windows.tool_window import tool_window
+from toolkit.canvas.canvas_view import diagram_canvas
+from toolkit.canvas.export import save_canvas_image
+from toolkit.canvas import symbols
 
 
 class voltage_drop_window(tool_window):
@@ -87,15 +90,32 @@ class voltage_drop_window(tool_window):
         self.entry_target_drop = ctk.CTkEntry(self.content_frame, textvariable=self.target_drop_percent_text)
         self.entry_target_drop.grid(row=4, column=1, sticky='we', padx=6, pady=6)
 
-        self.output_textbox = ctk.CTkTextbox(self.content_frame, height=260)
-        self.output_textbox.grid(row=5, column=0, columnspan=4, sticky='nsew', padx=6, pady=(6, 6))
+        # conductor run diagram
+        self.run_frame = ctk.CTkFrame(self.content_frame)
+        self.run_frame.grid(row=5, column=0, columnspan=4, sticky='nsew', padx=6, pady=(6, 0))
+        self.run_canvas = diagram_canvas(self.run_frame, redraw_handler=self._redraw_run, height=150)
+        self.run_canvas.pack(fill='both', expand=True)
+        self.content_frame.grid_rowconfigure(5, weight=1)
+
+        # last computed run, so a resize or theme switch repaints it
+        self.run_state = None
+
+        self.output_textbox = ctk.CTkTextbox(self.content_frame, height=190)
+        self.output_textbox.grid(row=6, column=0, columnspan=4, sticky='nsew', padx=6, pady=(6, 6))
         self.button_copy_results = ctk.CTkButton(
             self.content_frame,
             text='Copy Results',
             command=lambda: copy_text_to_clipboard(self, self.output_textbox.get('1.0', 'end').strip())
         )
-        self.button_copy_results.grid(row=6, column=3, sticky='e', padx=6, pady=(0, 6))
-        self.content_frame.grid_rowconfigure(5, weight=1)
+        self.button_copy_results.grid(row=7, column=3, sticky='e', padx=6, pady=(0, 6))
+        self.button_save_diagram = ctk.CTkButton(
+            self.content_frame,
+            text='Save Diagram',
+            command=lambda: save_canvas_image(self.run_canvas, self,
+                                              'Save Conductor Run', 'voltage_drop')
+        )
+        self.button_save_diagram.grid(row=7, column=2, sticky='e', padx=6, pady=(0, 6))
+        self.content_frame.grid_rowconfigure(6, weight=1)
 
         # Quick keyboard bindings for smoother UX
         try:
@@ -186,6 +206,7 @@ class voltage_drop_window(tool_window):
             awg_value = parse_awg_label(self.awg_choice_text.get())
             lines_list, drop_volts_value, drop_percent_value = self._build_result_lines(vals, awg_value)
             self._show_result_lines(lines_list)
+            self._draw_run(vals, awg_value, drop_volts_value, drop_percent_value)
         except Exception:
             # silent for live updates
             pass
@@ -202,8 +223,101 @@ class voltage_drop_window(tool_window):
                 vals, awg_value, include_sanity_note=True
             )
             self._show_result_lines(lines_list)
+            self._draw_run(vals, awg_value, drop_volts_value, drop_percent_value)
         except Exception as compute_error:
             show_error_dialog(f'Error: {compute_error}')
+
+    # ---------- conductor run diagram ----------
+    def _draw_run(self, vals, awg_value, drop_volts_value, drop_percent_value):
+        self.run_state = (dict(vals), awg_value, drop_volts_value, drop_percent_value)
+        self.run_canvas.request_redraw()
+
+    def _drop_severity_colour(self, palette, drop_percent_value):
+        """Green under 3%, amber to 5%, red beyond - the usual branch-circuit guidance."""
+        if drop_percent_value > 5.0:
+            return palette['error']
+        if drop_percent_value > 3.0:
+            return palette['warning']
+        return palette['ok']
+
+    def _redraw_run(self):
+        canvas = self.run_canvas
+        canvas.delete('all')
+        if not canvas.is_ready():
+            return
+
+        p = canvas.palette
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+
+        if self.run_state is None:
+            canvas.create_text(w / 2, h / 2, text='Compute to see the conductor run',
+                               fill=p['muted'], font=('Arial', 10))
+            return
+
+        vals, awg_value, drop_volts_value, drop_percent_value = self.run_state
+        severity = self._drop_severity_colour(p, drop_percent_value)
+
+        left = 58
+        right = w - 58
+        y_top = 42
+        y_bottom = h - 62
+        if right <= left:
+            return
+
+        # source on the left, load on the right, conductors between them
+        mid_y = (y_top + y_bottom) / 2
+        symbols.draw_voltage_source(canvas, left, mid_y, 90, p, length=0, radius=15)
+        symbols.draw_label(canvas, left - 20, mid_y, f'{vals["V"]:.6g} V', p,
+                           anchor='e', colour=p['outline'], weight='bold')
+
+        # source rails up and down to the two conductors
+        symbols.draw_wire(canvas, [(left, mid_y - 15), (left, y_top), (right - 22, y_top)],
+                          p, colour=severity, width=3)
+        symbols.draw_wire(canvas, [(left, mid_y + 15), (left, y_bottom), (right - 22, y_bottom)],
+                          p, colour=severity, width=3)
+
+        # load
+        symbols.draw_resistor(canvas, right - 22, (y_top + y_bottom) / 2, 90, p,
+                              length=(y_bottom - y_top), height=16)
+        symbols.draw_label(canvas, right - 4, (y_top + y_bottom) / 2,
+                           f'{vals["I"]:.6g} A', p, anchor='w', weight='bold')
+
+        # conductor annotations
+        mid_x = (left + right) / 2
+        symbols.draw_label(canvas, mid_x, y_top - 8,
+                           f'{get_awg_label(awg_value)} AWG {vals["material"]}  -  '
+                           f'{vals["L1"]:.6g} ft one-way  -  {vals["phase"]}',
+                           p, anchor='s', size=9)
+
+        # Drop bar over a 0-10% window: the 3% and 5% guidance marks are what matter,
+        # and against a full 0-100% scale a typical drop is an invisible sliver.
+        bar_scale_percent = 10.0
+        bar_left, bar_right = left, right
+        bar_y = h - 30
+        bar_height = 12
+        canvas.create_rectangle(bar_left, bar_y, bar_right, bar_y + bar_height,
+                                fill=p['fill'], outline=p['muted'])
+        filled = max(0.0, min(1.0, drop_percent_value / bar_scale_percent))
+        if filled > 0:
+            canvas.create_rectangle(bar_left, bar_y,
+                                    bar_left + (bar_right - bar_left) * filled, bar_y + bar_height,
+                                    fill=severity, outline=severity)
+        # the 3% and 5% guidance marks
+        for mark in (3.0, 5.0):
+            mark_x = bar_left + (bar_right - bar_left) * (mark / bar_scale_percent)
+            canvas.create_line(mark_x, bar_y - 3, mark_x, bar_y + bar_height + 3,
+                               fill=p['label'], dash=(2, 2))
+            canvas.create_text(mark_x, bar_y - 6, text=f'{mark:.0f}%', anchor='s',
+                               fill=p['label'], font=('Arial', 7))
+        canvas.create_text(bar_right, bar_y - 6, text=f'{bar_scale_percent:.0f}%+', anchor='se',
+                           fill=p['muted'], font=('Arial', 7))
+
+        canvas.create_text(bar_left, bar_y + bar_height + 4,
+                           text=f'Drop {drop_volts_value:.3f} V ({drop_percent_value:.2f} %)',
+                           anchor='nw', fill=severity, font=('Arial', 9, 'bold'))
+        canvas.create_text(bar_right, bar_y + bar_height + 4,
+                           text=f'Load sees {vals["V"] - drop_volts_value:.3f} V',
+                           anchor='ne', fill=p['label'], font=('Arial', 9))
 
     def suggest_awg_for_target_drop(self):
         try:

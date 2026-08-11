@@ -1,16 +1,10 @@
 import math
 import customtkinter as ctk
-from toolkit.utils.electric_utils import copy_text_to_clipboard, show_error_dialog
-from toolkit.utils.parsing import parse_value, format_value
+from toolkit.utils.electric_utils import copy_text_to_clipboard
+from toolkit.utils.parsing import format_value
 from toolkit.windows.tool_window import tool_window
-from tkinter import filedialog, messagebox
-import os
-
-try:
-    from PIL import Image
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
+from toolkit.canvas.canvas_view import diagram_canvas
+from toolkit.canvas.export import save_canvas_image
 
 from toolkit.windows.smart_entry import SmartEntry
 
@@ -99,9 +93,15 @@ class ohms_law_window(tool_window):
         # Canvas for Ohm's Law Triangle/Wheel
         self.canvas_frame = ctk.CTkFrame(self.content_frame)
         self.canvas_frame.grid(row=9, column=0, columnspan=3, sticky='nsew', padx=6, pady=6)
-        self.canvas = ctk.CTkCanvas(self.canvas_frame, bg="#1e1e1e", highlightthickness=0, height=200)
+        self.canvas = diagram_canvas(self.canvas_frame, redraw_handler=self._draw_wheel, height=200)
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", lambda e: self._draw_wheel())
+
+        # quadrant the pointer is over, and the quadrants the last solve used
+        self.hovered_quadrant = None
+        self.highlight_quadrants = []
+        self.canvas.bind('<Motion>', self._on_wheel_motion)
+        self.canvas.bind('<Leave>', lambda event: self._set_hovered_quadrant(None))
+        self.canvas.bind('<Button-1>', self._on_wheel_click)
 
         # footer actions
         self.footer_row = ctk.CTkFrame(self.content_frame)
@@ -282,59 +282,111 @@ class ohms_law_window(tool_window):
             self.status_label.configure(text=str(compute_error))
             self._draw_wheel()
      
-    def _draw_wheel(self, highlight=None):
-        if highlight is None: highlight = []
-        self.canvas.delete("all")
+    # Quadrant geometry is fixed, so hit-testing and drawing can share one table.
+    wheel_quadrants = [
+        {"lbl": "P", "key": "power", "forms": ["VI", "I²R", "V²/R"], "ang": 90},    # Top-Left
+        {"lbl": "V", "key": "voltage", "forms": ["IR", "P/I", "√PR"], "ang": 0},    # Top-Right
+        {"lbl": "R", "key": "ok", "forms": ["V/I", "V²/P", "P/I²"], "ang": 270},    # Bot-Right
+        {"lbl": "I", "key": "current", "forms": ["V/R", "P/V", "√P/R"], "ang": 180},  # Bot-Left
+    ]
+
+    def _wheel_geometry(self):
         w = self.canvas.winfo_width()
         h = self.canvas.winfo_height()
-        if w < 50: return
-        
-        cx, cy = w/2, h/2
+        cx, cy = w / 2.0, h / 2.0
         rad_out = min(cx, cy) - 10
-        rad_in = rad_out * 0.4
-        
-        quads = [
-            {"lbl": "P", "c": "#e74c3c", "forms": ["VI", "I²R", "V²/R"], "ang": 90},   # Top-Left
-            {"lbl": "V", "c": "#f1c40f", "forms": ["IR", "P/I", "√PR"], "ang": 0},    # Top-Right
-            {"lbl": "R", "c": "#2ecc71", "forms": ["V/I", "V²/P", "P/I²"], "ang": 270}, # Bot-Right
-            {"lbl": "I", "c": "#3498db", "forms": ["V/R", "P/V", "√P/R"], "ang": 180}   # Bot-Left
-        ]
-        
-        for q in quads:
-            # Draw Quadrant Arc
-            start = q["ang"]
-            is_hl = q["lbl"] in highlight
-            fill = q["c"] if is_hl or not highlight else "#444"
-            outline = "#fff"
-            
+        return cx, cy, rad_out, rad_out * 0.4
+
+    def _quadrant_at(self, sx, sy):
+        """Which wheel quadrant a pointer position falls in, or None."""
+        if not self.canvas.is_ready():
+            return None
+        cx, cy, rad_out, rad_in = self._wheel_geometry()
+        dx, dy = sx - cx, cy - sy
+        distance = math.hypot(dx, dy)
+        if distance > rad_out or distance < rad_in:
+            return None
+        angle = math.degrees(math.atan2(dy, dx)) % 360.0
+        for quadrant in self.wheel_quadrants:
+            start = quadrant["ang"]
+            if (angle - start) % 360.0 < 90.0:
+                return quadrant["lbl"]
+        return None
+
+    def _set_hovered_quadrant(self, label):
+        if label == self.hovered_quadrant:
+            return
+        self.hovered_quadrant = label
+        self._draw_wheel()
+
+    def _on_wheel_motion(self, event):
+        self._set_hovered_quadrant(self._quadrant_at(event.x, event.y))
+
+    def _on_wheel_click(self, event):
+        """Clicking a quadrant copies the formulas that solve for that quantity."""
+        label = self._quadrant_at(event.x, event.y)
+        if label is None:
+            return
+        for quadrant in self.wheel_quadrants:
+            if quadrant["lbl"] == label:
+                formulas = ',  '.join(f'{label} = {form}' for form in quadrant["forms"])
+                copy_text_to_clipboard(self, formulas)
+                self.status_label.configure(text=f'Copied: {formulas}')
+                return
+
+    def _draw_wheel(self, highlight=None):
+        if highlight is not None:
+            self.highlight_quadrants = highlight
+        highlight = self.highlight_quadrants or []
+
+        self.canvas.delete("all")
+        if not self.canvas.is_ready():
+            return
+
+        palette = self.canvas.palette
+        cx, cy, rad_out, rad_in = self._wheel_geometry()
+
+        for quadrant in self.wheel_quadrants:
+            start = quadrant["ang"]
+            quadrant_colour = palette[quadrant["key"]]
+            is_solved = quadrant["lbl"] in highlight
+            is_hovered = quadrant["lbl"] == self.hovered_quadrant
+            is_lit = is_solved or is_hovered or not highlight
+
+            fill = quadrant_colour if is_lit else palette['muted']
+            outline = palette['selection'] if is_hovered else palette['outline']
+
             # Outer Sector
-            self.canvas.create_arc(cx-rad_out, cy-rad_out, cx+rad_out, cy+rad_out,
-                                  start=start, extent=90, fill=fill, outline=outline, width=2, style="pieslice")
-                                  
-            # Draw Formulas (3 per quadrant)
-            r_txt = (rad_in + rad_out) * 0.75
-            
-            for i, form in enumerate(q["forms"]):
-                sub_ang = start + 15 + (i * 30)
-                rad_ang = math.radians(sub_ang)
+            self.canvas.create_arc(cx - rad_out, cy - rad_out, cx + rad_out, cy + rad_out,
+                                   start=start, extent=90, fill=fill, outline=outline,
+                                   width=3 if is_hovered else 2, style="pieslice")
+
+            # Draw Formulas (3 per quadrant), centred in the ring rather than at
+            # 0.75*(rad_in+rad_out), which lands outside the outer radius entirely
+            r_txt = (rad_in + rad_out) / 2.0
+            for index, form in enumerate(quadrant["forms"]):
+                rad_ang = math.radians(start + 15 + (index * 30))
                 tx = cx + r_txt * math.cos(rad_ang)
                 ty = cy - r_txt * math.sin(rad_ang)
-                
-                self.canvas.create_text(tx, ty, text=form, fill="#fff" if is_hl or not highlight else "#ccc",
-                                       font=("Arial", 10, "bold"), angle=0)
-            
+                self.canvas.create_text(tx, ty, text=form,
+                                        fill=palette['outline'] if is_lit else palette['label'],
+                                        font=("Arial", 10, "bold"))
+
             # Draw Main Label (Inner)
             r_lbl = rad_in * 0.6
             mid_ang = math.radians(start + 45)
-            lx = cx + r_lbl * math.cos(mid_ang)
-            ly = cy - r_lbl * math.sin(mid_ang)
-            self.canvas.create_text(lx, ly, text=q["lbl"], fill=q["c"], font=("Arial", 20, "bold"))
-            
+            self.canvas.create_text(cx + r_lbl * math.cos(mid_ang), cy - r_lbl * math.sin(mid_ang),
+                                    text=quadrant["lbl"], fill=quadrant_colour,
+                                    font=("Arial", 20, "bold"))
+
         # Center Hub
-        self.canvas.create_oval(cx-rad_in, cy-rad_in, cx+rad_in, cy+rad_in, fill="#222", outline="#fff", width=2)
-        
+        self.canvas.create_oval(cx - rad_in, cy - rad_in, cx + rad_in, cy + rad_in,
+                                fill=palette['fill'], outline=palette['outline'], width=2)
+
         # Title in center
-        self.canvas.create_text(cx, cy, text="Ohm's\nLaw", fill="#fff", justify="center", font=("Arial", 12))
+        hub_text = f"Solve\n{self.hovered_quadrant}" if self.hovered_quadrant else "Ohm's\nLaw"
+        self.canvas.create_text(cx, cy, text=hub_text, fill=palette['outline'],
+                                justify="center", font=("Arial", 12))
 
     def clear_all_fields(self):
         for variable_ref in (
@@ -363,25 +415,4 @@ class ohms_law_window(tool_window):
             pass
 
     def save_diagram_image(self):
-        if not HAS_PIL:
-            messagebox.showerror("Error", "PIL (Pillow) library is required to save images.")
-            return
-
-        file_path = filedialog.asksaveasfilename(
-            defaultextension=".png",
-            filetypes=[("PNG files", "*.png"), ("All files", "*.*")],
-            title="Save Ohm's Wheel Diagram"
-        )
-        if not file_path:
-            return
-
-        try:
-            ps_data = self.canvas.postscript(colormode='color')
-            import io
-            ps_io = io.BytesIO(ps_data.encode('utf-8'))
-            img = Image.open(ps_io)
-            img.load()
-            img.save(file_path, 'png')
-            messagebox.showinfo("Success", f"Diagram saved to {os.path.basename(file_path)}")
-        except Exception as e:
-            messagebox.showerror("Error", f"Failed to save diagram: {e}")
+        save_canvas_image(self.canvas, self, "Save Ohm's Wheel Diagram", 'ohms_wheel')

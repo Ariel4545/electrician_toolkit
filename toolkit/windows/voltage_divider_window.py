@@ -1,18 +1,12 @@
 # -*- coding: utf-8 -*-
-import tkinter as tk
 import customtkinter as ctk
-import math
 from toolkit.windows.tool_window import tool_window
 from toolkit.windows.smart_entry import SmartEntry
-from toolkit.utils.parsing import parse_value, format_value
+from toolkit.utils.parsing import format_value
 from toolkit.utils.electric_utils import e24_base_series, find_nearest_e24
-from tkinter import filedialog
-try:
-    from PIL import Image
-    import io
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
+from toolkit.canvas.canvas_view import diagram_canvas
+from toolkit.canvas.export import save_canvas_image
+from toolkit.canvas import symbols
 
 class voltage_divider_window(tool_window):
     def __init__(self, master_root):
@@ -23,6 +17,10 @@ class voltage_divider_window(tool_window):
         
         self.tab_fwd = self.tab_view.add("Calculate Vout")
         self.tab_rev = self.tab_view.add("Find Resistors")
+
+        # last drawn schematic values per tab
+        self._fwd_drawn = None
+        self._rev_drawn = None
         
         self._setup_forward_ui()
         self._setup_reverse_ui()
@@ -76,11 +74,9 @@ class voltage_divider_window(tool_window):
         ctk.CTkLabel(res_frame, textvariable=self.fwd_p2).grid(row=3, column=1, sticky='w')
 
         # Canvas
-        self.fwd_canvas = ctk.CTkCanvas(t, bg="#1e1e1e", highlightthickness=0, height=200)
+        self.fwd_canvas = diagram_canvas(t, redraw_handler=self._draw_schematic_fwd, height=200)
         self.fwd_canvas.grid(row=5, column=0, columnspan=2, sticky='nsew', padx=5, pady=5)
         t.grid_rowconfigure(5, weight=1)
-        
-        self.fwd_canvas.bind("<Configure>", lambda e: self._draw_schematic_fwd())
 
     def _calc_forward(self):
         try:
@@ -112,8 +108,17 @@ class voltage_divider_window(tool_window):
         except Exception:
             self.fwd_vout.set("Error")
 
+    # Each schematic remembers its last solved values so a resize or a theme switch
+    # repaints the real circuit instead of falling back to the empty placeholder.
     def _draw_schematic_fwd(self, vin=None, r1=None, r2=None, vout=None):
-        self._draw_schematic(self.fwd_canvas, vin, r1, r2, vout)
+        if vin is not None:
+            self._fwd_drawn = (vin, r1, r2, vout)
+        self._draw_schematic(self.fwd_canvas, *(self._fwd_drawn or (None, None, None, None)))
+
+    def _draw_schematic_rev(self, vin=None, r1=None, r2=None, vout=None):
+        if vin is not None:
+            self._rev_drawn = (vin, r1, r2, vout)
+        self._draw_schematic(self.rev_canvas, *(self._rev_drawn or (None, None, None, None)))
 
     # ------------------ REVERSE TAB ------------------
     def _setup_reverse_ui(self):
@@ -142,7 +147,7 @@ class voltage_divider_window(tool_window):
         t.grid_rowconfigure(3, weight=1)
         
         # Canvas
-        self.rev_canvas = ctk.CTkCanvas(t, bg="#1e1e1e", highlightthickness=0, height=150)
+        self.rev_canvas = diagram_canvas(t, redraw_handler=self._draw_schematic_rev, height=150)
         self.rev_canvas.grid(row=4, column=0, columnspan=2, sticky='nsew', padx=5, pady=5)
         t.grid_rowconfigure(4, weight=1)
 
@@ -224,7 +229,7 @@ class voltage_divider_window(tool_window):
             # Draw schematic with best match
             if top:
                 best = top[0]
-                self._draw_schematic(self.rev_canvas, vin, best['R1'], best['R2'], best['Vout'])
+                self._draw_schematic_rev(vin, best['R1'], best['R2'], best['Vout'])
 
         except Exception as e:
             self.rev_results.delete("1.0", "end")
@@ -233,67 +238,60 @@ class voltage_divider_window(tool_window):
     # ------------------ SHARED DRAWING ------------------
     def _draw_schematic(self, canvas, vin=None, r1=None, r2=None, vout=None):
         canvas.delete("all")
-        w = canvas.winfo_width()
-        h = canvas.winfo_height()
-        if w < 50: return
-        
-        cx, cy = w/2, h/2
-        
-        c_wire = "#aaaaaa"
-        c_comp = "#ffffff"
-        c_lbl = "#cccccc"
-        c_out = "#2ecc71"
-        
-        x_line = cx
-        y_start = 20
-        y_end = h - 20
-        
-        # Main Line
-        canvas.create_line(x_line, y_start, x_line, y_end, fill=c_wire, width=2)
-        
-        # Vin
-        canvas.create_oval(x_line-4, y_start-4, x_line+4, y_start+4, fill=c_comp, outline=c_comp)
-        lbl_vin = f"{vin:.1f}V" if (vin is not None) else "Vin"
-        canvas.create_text(x_line, y_start-12, text=lbl_vin, fill=c_comp, font=("Arial", 10, "bold"))
-        
-        # R1
-        y_r1 = y_start + (y_end - y_start) * 0.25
-        canvas.create_line(x_line, y_r1-12, x_line, y_r1+12, fill="#1e1e1e", width=4) # mask
-        canvas.create_rectangle(x_line-8, y_r1-18, x_line+8, y_r1+18, fill="#1e1e1e", outline=c_comp, width=2)
-        lbl_r1 = format_value(r1, 'Ω') if r1 is not None else "R1"
-        canvas.create_text(x_line+15, y_r1, text=lbl_r1, fill=c_lbl, anchor="w")
-        
-        # Vout Tap
-        y_tap = (y_start + y_end) / 2
-        canvas.create_oval(x_line-3, y_tap-3, x_line+3, y_tap+3, fill=c_out, outline=c_out)
-        canvas.create_line(x_line, y_tap, x_line+30, y_tap, fill=c_out, width=2)
-        lbl_vout = f"{vout:.2f}V" if (vout is not None) else "Vout"
-        canvas.create_text(x_line+35, y_tap, text=lbl_vout, fill=c_out, anchor="w", font=("Arial", 10, "bold"))
-        
-        # R2
-        y_r2 = y_start + (y_end - y_start) * 0.75
-        canvas.create_line(x_line, y_r2-12, x_line, y_r2+12, fill="#1e1e1e", width=4) # mask
-        canvas.create_rectangle(x_line-8, y_r2-18, x_line+8, y_r2+18, fill="#1e1e1e", outline=c_comp, width=2)
-        lbl_r2 = format_value(r2, 'Ω') if r2 is not None else "R2"
-        canvas.create_text(x_line+15, y_r2, text=lbl_r2, fill=c_lbl, anchor="w")
-        
-        # GND
-        canvas.create_line(x_line-12, y_end, x_line+12, y_end, fill=c_comp, width=2)
-        canvas.create_line(x_line-8, y_end+4, x_line+8, y_end+4, fill=c_comp, width=2)
-        canvas.create_line(x_line-4, y_end+8, x_line+4, y_end+8, fill=c_comp, width=2)
-
-    def save_schematic(self, canvas):
-        if not HAS_PIL:
-            print("Error: PIL not installed.")
+        if not canvas.is_ready():
             return
 
-        file_path = filedialog.asksaveasfilename(defaultextension=".png",
-                                                 filetypes=[("PNG Image", "*.png")])
-        if not file_path: return
+        p = canvas.palette
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        x_line = w / 2
+        y_start = 26
+        y_end = h - 26
+        c_out = p['ok']
 
-        try:
-            ps_data = canvas.postscript(colormode="color")
-            img = Image.open(io.BytesIO(ps_data.encode("utf-8")))
-            img.save(file_path, "png")
-        except Exception as e:
-            print(f"Save schematic error: {e}")
+        # Main Line
+        symbols.draw_wire(canvas, [(x_line, y_start), (x_line, y_end)], p)
+
+        # Vin
+        symbols.draw_junction(canvas, x_line, y_start, p, colour=p['outline'])
+        lbl_vin = f"{vin:.3g} V" if (vin is not None) else "Vin"
+        symbols.draw_label(canvas, x_line, y_start - 12, lbl_vin, p,
+                           anchor="s", colour=p['outline'], size=10, weight="bold")
+
+        # R1 and R2 sit at the quarter points, tagged so a click focuses the matching entry
+        y_r1 = y_start + (y_end - y_start) * 0.25
+        y_r2 = y_start + (y_end - y_start) * 0.75
+
+        for tag, y_pos, value, fallback in (("part_r1", y_r1, r1, "R1"), ("part_r2", y_r2, r2, "R2")):
+            symbols.draw_resistor(canvas, x_line, y_pos, 90, p, tags=(tag,), length=46, height=14)
+            label = f"{fallback} = {format_value(value, 'Ω')}" if value is not None else fallback
+            symbols.draw_label(canvas, x_line + 16, y_pos, label, p, tags=(tag,), anchor="w")
+
+        # Vout Tap
+        y_tap = (y_start + y_end) / 2
+        symbols.draw_junction(canvas, x_line, y_tap, p, colour=c_out)
+        symbols.draw_wire(canvas, [(x_line, y_tap), (x_line + 34, y_tap)], p, colour=c_out)
+        lbl_vout = f"{vout:.3g} V" if (vout is not None) else "Vout"
+        symbols.draw_label(canvas, x_line + 39, y_tap, lbl_vout, p,
+                           anchor="w", colour=c_out, size=10, weight="bold")
+
+        # GND
+        symbols.draw_ground(canvas, x_line, y_end, 90, p, length=8)
+
+        canvas.configure(cursor="hand2")
+        canvas.bind("<Button-1>", self._on_schematic_click)
+
+    def _on_schematic_click(self, event):
+        """Clicking R1 or R2 in the schematic focuses that input field."""
+        canvas = event.widget
+        tag = canvas.tag_at(event.x, event.y, "part_")
+        if tag is None:
+            return
+        entry = None
+        if canvas is self.fwd_canvas:
+            entry = self.entry_fwd_r1 if tag == "part_r1" else self.entry_fwd_r2
+        if entry is not None:
+            entry.focus_set()
+            entry.select_range(0, "end")
+
+    def save_schematic(self, canvas):
+        save_canvas_image(canvas, self, "Save Divider Schematic", "voltage_divider")

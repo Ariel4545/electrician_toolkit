@@ -2,9 +2,10 @@ import math
 import customtkinter as ctk
 from tkinter import messagebox
 
-# Single SI formatter for the whole toolkit; re-exported here so the older
-# format_si_unit call sites keep working unchanged.
-from toolkit.utils.parsing import format_value, format_si_unit
+# Single SI formatter for the whole toolkit. It lives in utils.parsing; the two
+# names are re-exported here so the existing format_si_unit call sites are unchanged.
+from toolkit.utils.parsing import format_value as format_value
+from toolkit.utils.parsing import format_si_unit as format_si_unit
 
 app_title_text = 'Electrician Toolkit (CustomTkinter)'
 

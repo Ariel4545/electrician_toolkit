@@ -2,6 +2,9 @@ import customtkinter as ctk
 from toolkit.utils.electric_utils import format_si_unit, copy_text_to_clipboard, show_error_dialog
 from toolkit.utils.parsing import parse_value
 from toolkit.windows.tool_window import tool_window
+from toolkit.canvas.canvas_view import diagram_canvas
+from toolkit.canvas.export import save_canvas_image
+from toolkit.canvas import symbols
 
 
 class equivalent_resistance_window(tool_window):
@@ -41,7 +44,9 @@ class equivalent_resistance_window(tool_window):
         self.controls_row = ctk.CTkFrame(self.content_frame)
         self.controls_row.grid(row=3, column=0, sticky='we', padx=6, pady=(0, 6))
         self.controls_row.grid_columnconfigure(0, weight=1)
-        self.segmented_mode = ctk.CTkSegmentedButton(self.controls_row, values=['Series', 'Parallel'], variable=self.mode_text)
+        self.segmented_mode = ctk.CTkSegmentedButton(self.controls_row, values=['Series', 'Parallel'],
+                                                     variable=self.mode_text,
+                                                     command=lambda _v=None: self._on_mode_changed())
         self.segmented_mode.grid(row=0, column=0, sticky='w', padx=0, pady=0)
 
         self.button_compute = ctk.CTkButton(self.controls_row, text='Compute', command=self.compute_equivalent_resistance)
@@ -101,8 +106,19 @@ class equivalent_resistance_window(tool_window):
         self.label_max = ctk.CTkLabel(self.stats_row, text='Max: —')
         self.label_max.pack(side='left', padx=6)
 
+        # network diagram
+        self.network_frame = ctk.CTkFrame(self.content_frame)
+        self.network_frame.grid(row=8, column=0, sticky='nsew', padx=6, pady=(0, 6))
+        self.network_canvas = diagram_canvas(self.network_frame, redraw_handler=self.draw_network, height=150)
+        self.network_canvas.pack(fill='both', expand=True)
+        self.content_frame.grid_rowconfigure(8, weight=1)
+
+        # last computed network, so a resize or theme switch repaints it
+        self.network_values = []
+        self.network_equivalent = None
+
         # details output
-        self.output_textbox = ctk.CTkTextbox(self.content_frame, height=220)
+        self.output_textbox = ctk.CTkTextbox(self.content_frame, height=180)
         self.output_textbox.grid(row=10, column=0, sticky='nsew', padx=6, pady=(0, 6))
 
         # footer
@@ -110,6 +126,13 @@ class equivalent_resistance_window(tool_window):
         self.footer_row.grid(row=11, column=0, sticky='we', padx=6, pady=(0, 6))
         self.button_copy = ctk.CTkButton(self.footer_row, text='Copy Results', command=self.copy_result_to_clipboard)
         self.button_copy.pack(side='right', padx=6)
+        self.button_save_diagram = ctk.CTkButton(
+            self.footer_row,
+            text='Save Diagram',
+            command=lambda: save_canvas_image(self.network_canvas, self,
+                                              'Save Resistor Network', 'resistor_network')
+        )
+        self.button_save_diagram.pack(side='right', padx=6)
 
         # keybinds
         try:
@@ -117,6 +140,10 @@ class equivalent_resistance_window(tool_window):
             self.bind('<Escape>', lambda event: self.reset_form())
         except Exception:
             pass
+
+    def _on_mode_changed(self):
+        self.network_canvas.request_redraw()
+        self._maybe_auto_compute()
 
     def _maybe_auto_compute(self):
         if self.auto_compute_enabled.get():
@@ -227,6 +254,7 @@ class equivalent_resistance_window(tool_window):
         if not values_all:
             self.result_label.configure(text='Result: ')
             self.status_label.configure(text='Enter or add one or more resistances to compute.')
+            self._clear_network()
             return
 
         try:
@@ -255,6 +283,11 @@ class equivalent_resistance_window(tool_window):
             formatted_result = format_si_unit(equivalent_value, 'Ω')
             self.result_label.configure(text='Result: ' + formatted_result)
 
+            # feed the network diagram
+            self.network_values = list(values_all)
+            self.network_equivalent = equivalent_value
+            self.network_canvas.request_redraw()
+
             # Quick stats block
             count_value = len(values_all)
             min_value = min(values_all)
@@ -277,12 +310,98 @@ class equivalent_resistance_window(tool_window):
             self.status_label.configure(text=error_text)
             show_error_dialog(error_text)
 
+    # ---------- network diagram ----------
+    def _clear_network(self):
+        self.network_values = []
+        self.network_equivalent = None
+        self.network_canvas.request_redraw()
+
+    def draw_network(self):
+        """
+        Draw the actual network being solved: a series chain, or a parallel ladder
+        between two rails. Falls back to a hint when nothing has been computed yet.
+        """
+        canvas = self.network_canvas
+        canvas.delete("all")
+        if not canvas.is_ready():
+            return
+
+        p = canvas.palette
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        values = self.network_values
+
+        if not values:
+            canvas.create_text(w / 2, h / 2, text='Compute to see the resistor network',
+                               fill=p['muted'], font=('Arial', 10))
+            return
+
+        is_series = self.mode_text.get().strip().lower().startswith('s')
+        # Beyond a dozen parts the symbols stop being readable, so summarise instead
+        shown = values[:12]
+        truncated = len(values) - len(shown)
+
+        if is_series:
+            self._draw_series_chain(canvas, p, w, h, shown)
+        else:
+            self._draw_parallel_ladder(canvas, p, w, h, shown)
+
+        if self.network_equivalent is not None:
+            canvas.create_text(w / 2, h - 12,
+                               text=f'R_eq = {format_si_unit(self.network_equivalent, "Ω")}',
+                               fill=p['highlight'], font=('Arial', 11, 'bold'))
+        if truncated > 0:
+            canvas.create_text(w - 8, 12, text=f'+{truncated} more', anchor='e',
+                               fill=p['muted'], font=('Arial', 9))
+
+    def _draw_series_chain(self, canvas, p, w, h, values):
+        y = h / 2 - 8
+        margin = 30
+        span = max(w - 2 * margin, 60)
+        slot = span / len(values)
+        body = min(slot * 0.62, 52)
+
+        first_cx = margin + slot * 0.5
+        last_cx = margin + slot * (len(values) - 0.5)
+        symbols.draw_wire(canvas, [(margin - 18, y), (first_cx - body / 2, y)], p)
+        for index, value in enumerate(values):
+            cx = margin + slot * (index + 0.5)
+            symbols.draw_resistor(canvas, cx, y, 0, p, length=body, height=13)
+            symbols.draw_label(canvas, cx, y - 18, format_si_unit(value, 'Ω'), p,
+                               anchor='s', size=8)
+            if index < len(values) - 1:
+                symbols.draw_wire(canvas, [(cx + body / 2, y), (cx + slot - body / 2, y)], p)
+        symbols.draw_wire(canvas, [(last_cx + body / 2, y), (margin + span + 18, y)], p)
+
+    def _draw_parallel_ladder(self, canvas, p, w, h, values):
+        margin = 44
+        top_y = 26
+        bottom_y = h - 34
+        span = max(w - 2 * margin, 60)
+        slot = span / len(values)
+        body = min(bottom_y - top_y - 24, 46)
+
+        # the two rails every branch hangs between
+        symbols.draw_wire(canvas, [(margin - 20, top_y), (margin + span, top_y)], p)
+        symbols.draw_wire(canvas, [(margin - 20, bottom_y), (margin + span, bottom_y)], p)
+
+        for index, value in enumerate(values):
+            cx = margin + slot * (index + 0.5)
+            mid_y = (top_y + bottom_y) / 2
+            symbols.draw_wire(canvas, [(cx, top_y), (cx, mid_y - body / 2)], p)
+            symbols.draw_wire(canvas, [(cx, mid_y + body / 2), (cx, bottom_y)], p)
+            symbols.draw_resistor(canvas, cx, mid_y, 90, p, length=body, height=13)
+            symbols.draw_junction(canvas, cx, top_y, p, radius=2.5)
+            symbols.draw_junction(canvas, cx, bottom_y, p, radius=2.5)
+            symbols.draw_label(canvas, cx + 11, mid_y, format_si_unit(value, 'Ω'), p,
+                               anchor='w', size=8)
+
     # ---------- misc UI ----------
     def reset_form(self):
         self.resistances_text.set('')
         self.mode_text.set('Series')
         self.values_list = []
         self.refresh_values_preview()
+        self._clear_network()
         self.result_label.configure(text='Result: ')
         self.status_label.configure(text='')
         try:

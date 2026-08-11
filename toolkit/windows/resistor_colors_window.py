@@ -1,20 +1,15 @@
 from typing import Optional, List
 
 import customtkinter as ctk
-from tkinter import filedialog
 from toolkit.windows.smart_entry import SmartEntry
 from toolkit.windows.tool_window import tool_window
+from toolkit.canvas.canvas_view import diagram_canvas
+from toolkit.canvas.export import save_canvas_image
 from toolkit.utils.resistor_codes import (
     digit_colors, multiplier_colors, tolerance_colors, tempco_colors,
     color_names, hex_from_name, format_ohms_si, tolerance_bounds,
     decode_bands, bands_for_value, decode_smd
 )
-try:
-    from PIL import Image
-    import io
-    HAS_PIL = True
-except ImportError:
-    HAS_PIL = False
 
 class resistor_colors_window(tool_window):
     def __init__(self, master_root):
@@ -52,7 +47,6 @@ class resistor_colors_window(tool_window):
         # binds
         self.bind("<KeyRelease>", lambda _e: self._on_any_change())
         self.reverse_value_entry.bind("<Return>", lambda _e: self.find_bands_for_value())
-        self.canvas.bind("<Configure>", lambda e: self.update_color_preview())
         
         self.smd_code_entry.bind("<KeyRelease>", lambda _e: self._on_smd_change())
 
@@ -108,7 +102,7 @@ class resistor_colors_window(tool_window):
             row=0, column=0, sticky="w", padx=6, pady=(6, 2)
         )
         
-        self.canvas = ctk.CTkCanvas(self.preview_frame, bg="#2b2b2b", highlightthickness=0)
+        self.canvas = diagram_canvas(self.preview_frame, redraw_handler=self.update_color_preview)
         self.canvas.grid(row=1, column=0, sticky="nsew", padx=6, pady=6)
         
         # actions
@@ -206,9 +200,8 @@ class resistor_colors_window(tool_window):
         
         ctk.CTkLabel(vis_frame, text="Visual").grid(row=0, column=0, sticky="w", padx=5, pady=5)
         ctk.CTkButton(vis_frame, text="Save", command=lambda: self.save_diagram(self.smd_canvas), width=60, height=24, fg_color="green").grid(row=0, column=1, sticky="e", padx=5, pady=5)
-        self.smd_canvas = ctk.CTkCanvas(vis_frame, bg="#2b2b2b", highlightthickness=0)
+        self.smd_canvas = diagram_canvas(vis_frame, redraw_handler=self._draw_smd_visual)
         self.smd_canvas.grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
-        self.smd_canvas.bind("<Configure>", lambda e: self._draw_smd_visual())
 
         # Result Panel
         res_frame = ctk.CTkFrame(content)
@@ -302,13 +295,12 @@ class resistor_colors_window(tool_window):
 
     def update_color_preview(self):
         self.canvas.delete("all")
-        w = self.canvas.winfo_width()
-        h = self.canvas.winfo_height()
-        if w < 10 or h < 10: return
+        if not self.canvas.is_ready(min_width=10, min_height=10):
+            return
 
         bands = [cb.get() for cb in self.band_option_widgets]
         if not bands: return
-        self._draw_resistor(w, h, bands)
+        self._draw_resistor(self.canvas.winfo_width(), self.canvas.winfo_height(), bands)
 
     def _draw_resistor(self, w, h, band_names):
         body_color = "#e5cfa8"
@@ -322,8 +314,9 @@ class resistor_colors_window(tool_window):
         x2, y2 = cx + body_w/2, cy + body_h/2
         
         # Leads
-        self.canvas.create_line(0, cy, x1, cy, width=4, fill="#b0b0b0")
-        self.canvas.create_line(x2, cy, w, cy, width=4, fill="#b0b0b0")
+        lead_colour = self.canvas.palette['wire']
+        self.canvas.create_line(0, cy, x1, cy, width=4, fill=lead_colour)
+        self.canvas.create_line(x2, cy, w, cy, width=4, fill=lead_colour)
         
         # Body
         rad = body_h * 0.2
@@ -611,38 +604,26 @@ class resistor_colors_window(tool_window):
     def _draw_smd_visual(self):
         c = self.smd_canvas
         c.delete("all")
-        w = c.winfo_width()
-        h = c.winfo_height()
-        if w < 10: return
-        
+        if not c.is_ready(min_width=10, min_height=10):
+            return
+
+        w, h = c.winfo_width(), c.winfo_height()
         cx, cy = w/2, h/2
         bw = w * 0.6
         bh = h * 0.4
-        
+
         x1, y1 = cx - bw/2, cy - bh/2
         x2, y2 = cx + bw/2, cy + bh/2
-        
-        c.create_rectangle(x1, y1, x2, y2, fill="#1a1a1a", outline="#333", width=2)
+
+        # The chip body is always dark with white printing, in either app theme
+        c.create_rectangle(x1, y1, x2, y2, fill="#1a1a1a", outline=c.palette['muted'], width=2)
         term_w = bw * 0.15
         c.create_rectangle(x1, y1, x1+term_w, y2, fill="#C0C0C0", outline="#888")
         c.create_rectangle(x2-term_w, y1, x2, y2, fill="#C0C0C0", outline="#888")
-        
+
         code = self.smd_code_text.get().upper().strip()
         if code:
-            c.create_text(cx, cy, text=code, fill="white", font=("Arial", int(bh * 0.5), "bold"))
+            c.create_text(cx, cy, text=code, fill="white", font=("Arial", max(int(bh * 0.5), 6), "bold"))
 
     def save_diagram(self, canvas):
-        if not HAS_PIL:
-            print("Error: PIL not installed.")
-            return
-
-        file_path = filedialog.asksaveasfilename(defaultextension=".png",
-                                                 filetypes=[("PNG Image", "*.png")])
-        if not file_path: return
-
-        try:
-            ps_data = canvas.postscript(colormode="color")
-            img = Image.open(io.BytesIO(ps_data.encode("utf-8")))
-            img.save(file_path, "png")
-        except Exception as e:
-            print(f"Save diagram error: {e}")
+        save_canvas_image(canvas, self, "Save Resistor Diagram", "resistor")
