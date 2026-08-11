@@ -184,14 +184,16 @@ def _build_and_solve(doc, net_data, node_index, node_count, led_states, floating
             return None
         return node_index.get(net_id)
 
-    # gmin to ground everywhere keeps a floating subcircuit from making A singular
+    # gmin to ground everywhere keeps a floating subcircuit from making A singular.
+    # Floating nets get the same tiny value as everything else on purpose: a stronger
+    # tie conditions the matrix better but shows up as fake leakage in the readouts
+    # (an open switch made its source report 5 nA instead of nothing).
     for index in range(node_count):
         A[index, index] += gmin_siemens
-    # a floating net needs a real (still negligible) tie or its voltage is arbitrary
     for net_id in floating:
         index = node_row(net_id)
         if index is not None:
-            A[index, index] += 1e-9
+            A[index, index] += gmin_siemens
 
     for part in doc.components:
         kind, value = _conducting_stamp(part, led_states)
@@ -272,6 +274,9 @@ def _build_and_solve(doc, net_data, node_index, node_count, led_states, floating
 
     part_results = {}
     for part in doc.components:
+        # single-pin parts (ground) carry no branch current worth reporting
+        if len(part_library.get(part.kind, {}).get('pins', [])) < 2:
+            continue
         kind, value = _conducting_stamp(part, led_states)
         net_a = net_data.net_of(part.ref_des, 0)
         net_b = net_data.net_of(part.ref_des, 1)

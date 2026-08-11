@@ -54,7 +54,10 @@ class voltage_divider_window(tool_window):
         self.entry_fwd_r2.grid(row=2, column=1, padx=5, pady=5, sticky='ew')
         
         ctk.CTkButton(t, text="Calculate", command=self._calc_forward).grid(row=3, column=0, columnspan=2, pady=10)
-        ctk.CTkButton(t, text="Save Schematic", command=lambda: self.save_schematic(self.fwd_canvas), fg_color="green").grid(row=6, column=0, columnspan=2, pady=5)
+        action_row = ctk.CTkFrame(t, fg_color="transparent")
+        action_row.grid(row=6, column=0, columnspan=2, pady=5)
+        ctk.CTkButton(action_row, text="Save Schematic", command=lambda: self.save_schematic(self.fwd_canvas), fg_color="green").pack(side="left", padx=4)
+        ctk.CTkButton(action_row, text="Open in Workbench", command=self.open_in_workbench).pack(side="left", padx=4)
         
         # Results
         res_frame = ctk.CTkFrame(t, fg_color="transparent")
@@ -292,6 +295,26 @@ class voltage_divider_window(tool_window):
         if entry is not None:
             entry.focus_set()
             entry.select_range(0, "end")
+
+    def open_in_workbench(self):
+        """Hand the current divider to the workbench as a real, solvable circuit."""
+        vin = self.entry_fwd_vin.get_value()
+        r1 = self.entry_fwd_r1.get_value()
+        r2 = self.entry_fwd_r2.get_value()
+        if vin is None or r1 is None or r2 is None:
+            self.fwd_vout.set("Fill Vin, R1 and R2 first")
+            return
+        from toolkit.workbench.examples import voltage_divider
+        from toolkit.windows.workbench_window import workbench_window
+
+        doc = voltage_divider()
+        doc.component_by_ref('V1').value_text = self.fwd_vin.get().strip()
+        doc.component_by_ref('R1').value_text = self.fwd_r1.get().strip()
+        doc.component_by_ref('R2').value_text = self.fwd_r2.get().strip()
+
+        bench = workbench_window(self.master)
+        bench.load_document(doc)
+        bench.focus()
 
     def save_schematic(self, canvas):
         save_canvas_image(canvas, self, "Save Divider Schematic", "voltage_divider")

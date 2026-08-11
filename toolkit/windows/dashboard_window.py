@@ -8,6 +8,7 @@ from toolkit.windows.resistor_colors_window import resistor_colors_window
 from toolkit.windows.voltage_drop_window import voltage_drop_window
 from toolkit.windows.equivalent_resistance_window import equivalent_resistance_window
 from toolkit.windows.voltage_divider_window import voltage_divider_window
+from toolkit.windows.workbench_window import workbench_window
 
 class ToolCard(ctk.CTkFrame):
     def __init__(self, master, title, desc, icon, command):
@@ -133,7 +134,7 @@ class DashboardWindow(ctk.CTk):
 
         # Tool Definitions
         self.tools_sim = [
-            ("Workbench", "Circuit Simulator & PCB Design", "🔬", "electronics_workbench"),
+            ("Workbench", "Schematic Capture & DC Simulation", "🔬", workbench_window),
             ("Oscilloscope", "4-Channel Scope Data Viewer", "📈", "oscilloscope"),
             ("Logic Analyzer", "Digital Protocol Analyzer", "📊", "logic_analyzer"),
             ("RLC Analyzer", "Impedance & Network Analysis", "🌀", "rlc_analyzer"),
@@ -224,7 +225,7 @@ class DashboardWindow(ctk.CTk):
             messagebox.showerror("Error", f"Failed to open tool: {e}")
             
     def open_workbench(self):
-        self.show_feature_coming_soon("Workbench Simulator")
+        self.open_tool("Workbench", workbench_window)
 
     def _build_settings(self, parent):
         ctk.CTkLabel(parent, text="Settings", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w", padx=30, pady=30)

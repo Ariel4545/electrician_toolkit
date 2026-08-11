@@ -133,6 +133,9 @@ class equivalent_resistance_window(tool_window):
                                               'Save Resistor Network', 'resistor_network')
         )
         self.button_save_diagram.pack(side='right', padx=6)
+        self.button_open_workbench = ctk.CTkButton(
+            self.footer_row, text='Open in Workbench', command=self.open_in_workbench)
+        self.button_open_workbench.pack(side='right', padx=6)
 
         # keybinds
         try:
@@ -394,6 +397,55 @@ class equivalent_resistance_window(tool_window):
             symbols.draw_junction(canvas, cx, bottom_y, p, radius=2.5)
             symbols.draw_label(canvas, cx + 11, mid_y, format_si_unit(value, 'Ω'), p,
                                anchor='w', size=8)
+
+    # ---------- workbench handoff ----------
+    def open_in_workbench(self):
+        """Build the current network as a real circuit and open it in the workbench."""
+        if not self.network_values:
+            self.status_label.configure(text='Compute a network first.')
+            return
+
+        from toolkit.workbench.model import document, component, wire
+        from toolkit.windows.workbench_window import workbench_window
+
+        values = self.network_values[:12]
+        is_series = self.mode_text.get().strip().lower().startswith('s')
+        doc = document()
+
+        if is_series:
+            # one chain of resistors along a row, ends brought back to a 1 V source
+            x = 200
+            for index, value_ohms in enumerate(values):
+                doc.add_component(component('resistor', f'R{index + 1}', x, 100, f'{value_ohms:g}'))
+                if index:
+                    doc.add_wire(wire([(x - 20, 100), (x - 60, 100)]))
+                x += 80
+            right_edge = x - 80 + 20
+            doc.add_component(component('voltage_source', 'V1', 100, 160, '1', rotation=270))
+            doc.add_component(component('ground', 'GND1', 100, 200, '', rotation=90))
+            doc.add_wire(wire([(100, 130), (100, 100), (180, 100)]))
+            doc.add_wire(wire([(right_edge, 100), (right_edge, 220), (100, 220), (100, 190)]))
+        else:
+            # every resistor bridges the same pair of rails
+            x = 200
+            for index, value_ohms in enumerate(values):
+                doc.add_component(component('resistor', f'R{index + 1}', x, 160,
+                                            f'{value_ohms:g}', rotation=90))
+                doc.add_wire(wire([(x, 140), (x, 100)]))
+                doc.add_wire(wire([(x, 180), (x, 220)]))
+                if index:
+                    doc.add_wire(wire([(x, 100), (x - 80, 100)]))
+                    doc.add_wire(wire([(x, 220), (x - 80, 220)]))
+                x += 80
+            doc.add_component(component('voltage_source', 'V1', 100, 160, '1', rotation=270))
+            doc.add_component(component('ground', 'GND1', 100, 260, '', rotation=90))
+            doc.add_wire(wire([(100, 130), (100, 100), (200, 100)]))
+            doc.add_wire(wire([(100, 190), (100, 250)]))
+            doc.add_wire(wire([(100, 250), (100, 220), (200, 220)]))
+
+        bench = workbench_window(self.master)
+        bench.load_document(doc)
+        bench.focus()
 
     # ---------- misc UI ----------
     def reset_form(self):
