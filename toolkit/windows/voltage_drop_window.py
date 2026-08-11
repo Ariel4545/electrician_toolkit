@@ -1,9 +1,9 @@
-import math
 import customtkinter as ctk
 from tkinter import messagebox
 from toolkit.utils.electric_utils import (
-    awg_reference_map, awg_order_desc, get_awg_label, parse_awg_label,
-    safe_float, copy_text_to_clipboard, show_error_dialog
+    awg_order_desc, get_awg_label, parse_awg_label,
+    safe_float, copy_text_to_clipboard, show_error_dialog,
+    compute_drop_values, compute_max_one_way_length_for_target, phase_multiplier
 )
 from toolkit.windows.tool_window import tool_window
 
@@ -111,25 +111,6 @@ class voltage_drop_window(tool_window):
         except Exception:
             pass
 
-    def get_ohms_per_1000ft(self, awg_value: int, material_name: str) -> float:
-        row = awg_reference_map[awg_value]
-        return row['ohms_per_1000ft_cu'] if material_name == 'Copper' else row['ohms_per_1000ft_al']
-
-    def _phase_multiplier(self, phase_name: str) -> float:
-        # 2 for single-phase 2-wire (out-and-back), sqrt(3) for 3φ line-to-line
-        return 2.0 if phase_name == 'Single-phase' else math.sqrt(3.0)
-
-    def compute_drop_values(self, system_voltage_v: float, load_current_a: float, length_one_way_ft: float,
-                            awg_value: int, material_name: str, phase_name: str, power_factor_value: float):
-        ohm_per_1000ft_value = self.get_ohms_per_1000ft(awg_value, material_name)
-        resistance_one_way_ohm = (ohm_per_1000ft_value / 1000.0) * length_one_way_ft
-        k_phase = self._phase_multiplier(phase_name)
-        drop_volts_value = k_phase * load_current_a * resistance_one_way_ohm
-        # Note: Proper drop includes reactance; if unavailable, PF scaling is a rough proxy.
-        drop_volts_value *= max(0.0, min(1.0, power_factor_value or 1.0))
-        drop_percent_value = (drop_volts_value / system_voltage_v) * 100.0 if system_voltage_v else 0.0
-        return drop_volts_value, drop_percent_value, resistance_one_way_ohm
-
     def _parse_and_validate(self):
         """
         Parse inputs, validate ranges, and return a dict or raise ValueError with a friendly message.
@@ -163,6 +144,39 @@ class voltage_drop_window(tool_window):
             'phase': self.phase_text.get(),
         }
 
+    def _build_result_lines(self, vals, awg_value, include_sanity_note: bool = False):
+        """
+        Build the readout lines shared by the live preview and the explicit Compute action.
+        """
+        drop_volts_value, drop_percent_value, resistance_one_way_ohm = compute_drop_values(
+            vals['V'], vals['I'], vals['L1'], awg_value, vals['material'], vals['phase'], vals['pf']
+        )
+        two_way_length_ft = phase_multiplier(vals['phase']) * vals['L1']
+        lines_list = [
+            f'Material: {vals["material"]}',
+            f'AWG: {get_awg_label(awg_value)}',
+            f'Phase: {vals["phase"]}, PF: {vals["pf"]:.3f}',
+            f'One-way length: {vals["L1"]:.3f} ft (effective path ≈ {two_way_length_ft:.3f} ft)',
+            f'Line R (one-way): {resistance_one_way_ohm:.6f} Ω',
+            f'Voltage drop: {drop_volts_value:.3f} V ({drop_percent_value:.2f} %)',
+            f'Estimated load voltage: {vals["V"] - drop_volts_value:.3f} V',
+        ]
+        if include_sanity_note and drop_volts_value > vals['V']:
+            lines_list.append('Note: Computed drop exceeds system voltage; check inputs.')
+        # Also show max allowable length for current AWG at target %, if target is set
+        target_drop_percent = safe_float(self.target_drop_percent_text.get())
+        if target_drop_percent and target_drop_percent > 0:
+            max_len = compute_max_one_way_length_for_target(
+                vals['V'], vals['I'], awg_value, vals['material'], vals['phase'], vals['pf'], target_drop_percent
+            )
+            if max_len is not None:
+                lines_list.append(f'Max one-way length for {target_drop_percent:.2f}% target with this AWG: {max_len:.2f} ft')
+        return lines_list, drop_volts_value, drop_percent_value
+
+    def _show_result_lines(self, lines_list):
+        self.output_textbox.delete('1.0', 'end')
+        self.output_textbox.insert('end', '\n'.join(lines_list))
+
     def _maybe_compute(self):
         """
         Best-effort live recompute without modal errors; only updates when inputs are valid.
@@ -170,29 +184,8 @@ class voltage_drop_window(tool_window):
         try:
             vals = self._parse_and_validate()
             awg_value = parse_awg_label(self.awg_choice_text.get())
-            drop_volts_value, drop_percent_value, resistance_one_way_ohm = self.compute_drop_values(
-                vals['V'], vals['I'], vals['L1'], awg_value, vals['material'], vals['phase'], vals['pf']
-            )
-            two_way_length_ft = self._phase_multiplier(vals['phase']) * vals['L1']
-            lines_list = [
-                f'Material: {vals["material"]}',
-                f'AWG: {get_awg_label(awg_value)}',
-                f'Phase: {vals["phase"]}, PF: {vals["pf"]:.3f}',
-                f'One-way length: {vals["L1"]:.3f} ft (effective path ≈ {two_way_length_ft:.3f} ft)',
-                f'Line R (one-way): {resistance_one_way_ohm:.6f} Ω',
-                f'Voltage drop: {drop_volts_value:.3f} V ({drop_percent_value:.2f} %)',
-                f'Estimated load voltage: {vals["V"] - drop_volts_value:.3f} V',
-            ]
-            # Also show max allowable length for current AWG at target %, if target is set
-            target_drop_percent = safe_float(self.target_drop_percent_text.get())
-            if target_drop_percent and target_drop_percent > 0:
-                max_len = self.compute_max_one_way_length_for_target(
-                    vals['V'], vals['I'], awg_value, vals['material'], vals['phase'], vals['pf'], target_drop_percent
-                )
-                if max_len is not None:
-                    lines_list.append(f'Max one-way length for {target_drop_percent:.2f}% target with this AWG: {max_len:.2f} ft')
-            self.output_textbox.delete('1.0', 'end')
-            self.output_textbox.insert('end', '\n'.join(lines_list))
+            lines_list, drop_volts_value, drop_percent_value = self._build_result_lines(vals, awg_value)
+            self._show_result_lines(lines_list)
         except Exception:
             # silent for live updates
             pass
@@ -205,58 +198,12 @@ class voltage_drop_window(tool_window):
             return
         try:
             awg_value = parse_awg_label(self.awg_choice_text.get())
-            drop_volts_value, drop_percent_value, resistance_one_way_ohm = self.compute_drop_values(
-                vals['V'], vals['I'], vals['L1'], awg_value, vals['material'], vals['phase'], vals['pf']
+            lines_list, drop_volts_value, drop_percent_value = self._build_result_lines(
+                vals, awg_value, include_sanity_note=True
             )
-            two_way_length_ft = self._phase_multiplier(vals['phase']) * vals['L1']
-            lines_list = [
-                f'Material: {vals["material"]}',
-                f'AWG: {get_awg_label(awg_value)}',
-                f'Phase: {vals["phase"]}, PF: {vals["pf"]:.3f}',
-                f'One-way length: {vals["L1"]:.3f} ft (effective path ≈ {two_way_length_ft:.3f} ft)',
-                f'Line R (one-way): {resistance_one_way_ohm:.6f} Ω',
-                f'Voltage drop: {drop_volts_value:.3f} V ({drop_percent_value:.2f} %)',
-                f'Estimated load voltage: {vals["V"] - drop_volts_value:.3f} V',
-            ]
-            if drop_volts_value > vals['V']:
-                lines_list.append('Note: Computed drop exceeds system voltage; check inputs.')
-            target_drop_percent = safe_float(self.target_drop_percent_text.get())
-            if target_drop_percent and target_drop_percent > 0:
-                max_len = self.compute_max_one_way_length_for_target(
-                    vals['V'], vals['I'], awg_value, vals['material'], vals['phase'], vals['pf'], target_drop_percent
-                )
-                if max_len is not None:
-                    lines_list.append(f'Max one-way length for {target_drop_percent:.2f}% target with this AWG: {max_len:.2f} ft')
-            self.output_textbox.delete('1.0', 'end')
-            self.output_textbox.insert('end', '\n'.join(lines_list))
+            self._show_result_lines(lines_list)
         except Exception as compute_error:
             show_error_dialog(f'Error: {compute_error}')
-
-    def compute_max_one_way_length_for_target(self, system_voltage_v: float, load_current_a: float, awg_value: int,
-                                              material_name: str, phase_name: str, power_factor_value: float,
-                                              target_drop_percent: float):
-        """
-        Invert the drop formula to estimate the maximum one-way length meeting a target drop percent.
-        Returns None if inputs are not suitable.
-        """
-        try:
-            if load_current_a <= 0 or target_drop_percent <= 0:
-                return None
-            ohm_per_1000ft_value = self.get_ohms_per_1000ft(awg_value, material_name)
-            k_phase = self._phase_multiplier(phase_name)
-            pf = max(0.0, min(1.0, power_factor_value or 1.0))
-            # target drop volts
-            vd_target_v = (target_drop_percent / 100.0) * system_voltage_v
-            # vd = k * I * R_one_way * pf, with R_one_way = (ohms_per_1000ft/1000)*L1
-            # Solve for L1:
-            denom = k_phase * load_current_a * (ohm_per_1000ft_value / 1000.0) * (pf if pf > 0 else 1e-12)
-            if denom <= 0:
-                return None
-            length_ft = vd_target_v / denom
-            # Sanity clamp to avoid absurd values if pf ~ 0
-            return max(0.0, float(length_ft))
-        except Exception:
-            return None
 
     def suggest_awg_for_target_drop(self):
         try:
@@ -275,7 +222,7 @@ class voltage_drop_window(tool_window):
         candidates = []
         for awg_value in awg_order_desc:
             try:
-                _, drop_percent_value, _ = self.compute_drop_values(
+                _, drop_percent_value, _ = compute_drop_values(
                     vals['V'], vals['I'], vals['L1'], awg_value, material_name, phase_name, vals['pf']
                 )
             except Exception:

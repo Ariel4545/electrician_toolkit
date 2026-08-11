@@ -2,6 +2,10 @@ import math
 import customtkinter as ctk
 from tkinter import messagebox
 
+# Single SI formatter for the whole toolkit; re-exported here so the older
+# format_si_unit call sites keep working unchanged.
+from toolkit.utils.parsing import format_value, format_si_unit
+
 app_title_text = 'Electrician Toolkit (CustomTkinter)'
 
 awg_reference_map = {
@@ -40,6 +44,13 @@ band_color_table = [
 
 common_breakers_a = [15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 175, 200]
 
+# E24 series base decade (1.0 .. 9.1), used by the divider solver and the workbench
+e24_base_series = [
+    1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4,
+    2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2,
+    6.8, 7.5, 8.2, 9.1
+]
+
 
 def get_awg_label(awg_value: int) -> str:
     label_map = {-1: '2/0', -2: '3/0', -3: '4/0'}
@@ -53,21 +64,16 @@ def parse_awg_label(text_value: str) -> int:
     return int(text_value)
 
 
-def format_si_unit(number_value: float, unit_suffix: str) -> str:
-    try:
-        number_abs = abs(number_value)
-        if number_abs == 0:
-            return f'0 {unit_suffix}'
-        pairs = [('G', 1e9), ('M', 1e6), ('k', 1e3), ('', 1), ('m', 1e-3), ('µ', 1e-6), ('n', 1e-9)]
-        for prefix_text, factor_value in pairs:
-            if number_abs >= factor_value and factor_value >= 1:
-                return f'{number_value / factor_value:.4g} {prefix_text}{unit_suffix}'
-        for prefix_text, factor_value in pairs[4:]:
-            if number_abs >= factor_value:
-                return f'{number_value / factor_value:.4g} {prefix_text}{unit_suffix}'
-        return f'{number_value:.4g} {unit_suffix}'
-    except Exception:
-        return f'{number_value} {unit_suffix}'
+def find_nearest_e24(target_ohms: float) -> float:
+    """
+    Snap an arbitrary resistance to the closest E24 preferred value in its decade.
+    """
+    if target_ohms <= 0:
+        return e24_base_series[0]
+    decade_value = 10 ** int(math.floor(math.log10(target_ohms)))
+    normalized_value = target_ohms / decade_value
+    closest_base = min(e24_base_series, key=lambda base_value: abs(base_value - normalized_value))
+    return closest_base * decade_value
 
 
 def safe_float(text_value: str):
@@ -98,3 +104,55 @@ def round_up_breaker_amps(requested_current_a: float) -> int:
         if requested_current_a <= breaker_value:
             return breaker_value
     return common_breakers_a[-1]
+
+
+def get_ohms_per_1000ft(awg_value: int, material_name: str) -> float:
+    row = awg_reference_map[awg_value]
+    return row['ohms_per_1000ft_cu'] if material_name == 'Copper' else row['ohms_per_1000ft_al']
+
+
+def phase_multiplier(phase_name: str) -> float:
+    # 2 for single-phase 2-wire (out-and-back), sqrt(3) for 3φ line-to-line
+    return 2.0 if phase_name == 'Single-phase' else math.sqrt(3.0)
+
+
+def compute_drop_values(system_voltage_v: float, load_current_a: float, length_one_way_ft: float,
+                        awg_value: int, material_name: str, phase_name: str, power_factor_value: float):
+    """
+    Return (drop volts, drop percent, one-way line resistance) for a conductor run.
+    """
+    ohm_per_1000ft_value = get_ohms_per_1000ft(awg_value, material_name)
+    resistance_one_way_ohm = (ohm_per_1000ft_value / 1000.0) * length_one_way_ft
+    k_phase = phase_multiplier(phase_name)
+    drop_volts_value = k_phase * load_current_a * resistance_one_way_ohm
+    # Note: Proper drop includes reactance; if unavailable, PF scaling is a rough proxy.
+    drop_volts_value *= max(0.0, min(1.0, power_factor_value or 1.0))
+    drop_percent_value = (drop_volts_value / system_voltage_v) * 100.0 if system_voltage_v else 0.0
+    return drop_volts_value, drop_percent_value, resistance_one_way_ohm
+
+
+def compute_max_one_way_length_for_target(system_voltage_v: float, load_current_a: float, awg_value: int,
+                                          material_name: str, phase_name: str, power_factor_value: float,
+                                          target_drop_percent: float):
+    """
+    Invert the drop formula to estimate the maximum one-way length meeting a target drop percent.
+    Returns None if inputs are not suitable.
+    """
+    try:
+        if load_current_a <= 0 or target_drop_percent <= 0:
+            return None
+        ohm_per_1000ft_value = get_ohms_per_1000ft(awg_value, material_name)
+        k_phase = phase_multiplier(phase_name)
+        pf = max(0.0, min(1.0, power_factor_value or 1.0))
+        # target drop volts
+        vd_target_v = (target_drop_percent / 100.0) * system_voltage_v
+        # vd = k * I * R_one_way * pf, with R_one_way = (ohms_per_1000ft/1000)*L1
+        # Solve for L1:
+        denom = k_phase * load_current_a * (ohm_per_1000ft_value / 1000.0) * (pf if pf > 0 else 1e-12)
+        if denom <= 0:
+            return None
+        length_ft = vd_target_v / denom
+        # Sanity clamp to avoid absurd values if pf ~ 0
+        return max(0.0, float(length_ft))
+    except Exception:
+        return None

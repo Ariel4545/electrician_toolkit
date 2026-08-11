@@ -1,6 +1,6 @@
-import re
 import customtkinter as ctk
 from toolkit.utils.electric_utils import format_si_unit, copy_text_to_clipboard, show_error_dialog
+from toolkit.utils.parsing import parse_value
 from toolkit.windows.tool_window import tool_window
 
 
@@ -182,74 +182,25 @@ class equivalent_resistance_window(tool_window):
     # ---------- parsing ----------
     def parse_resistances(self, raw_text: str):
         """
-        Parse a list of resistances with optional SI suffixes into floats (ohms).
-        Supports: G, M, k, (none), m, u/µ, n
-        Also supports resistor notation: 4R7 => 4.7Ω, 1K2 => 1.2kΩ, 2M2 => 2.2MΩ
-        Accepts both commas and spaces as separators.
+        Parse a comma or space separated list of resistances into floats (ohms).
+        Suffix handling lives in utils.parsing.parse_value, which already covers
+        SI suffixes (1k, 2.2u) and resistor notation (4R7, 1K2, 2M2).
         """
         if not raw_text or not raw_text.strip():
             return []
 
         normalized = raw_text.replace(',', ' ')
         tokens = [t for t in normalized.split(' ') if t.strip()]
-
-        values = []
-        for token in tokens:
-            values.append(self.parse_one_resistance(token))
-        return values
+        return [self.parse_one_resistance(token) for token in tokens]
 
     def parse_one_resistance(self, token: str) -> float:
         piece = (token or '').strip()
         if not piece:
             raise ValueError('Empty resistance token.')
-        # Normalize unicode ohm and micro
-        piece = piece.replace('ω', 'Ω').replace('OHM', 'Ω').replace('ohm', 'Ω').replace('Ohm', 'Ω')
-        # Handle resistor letter decimal (R/K/M inside number): e.g., 4R7, 1K2, 2M2
-        match = re.fullmatch(r'([+-]?\d*)([RrKkMmGg])?(\d*)([uUµnNmMkKgG]?)', piece)
-        if match:
-            int_part, mid_letter, frac_part, suffix_letter = match.groups()
-            if mid_letter:
-                # R/K/M inside number acts as decimal point with implicit suffix from the letter if it's K/M/G
-                decimal_point_value = (int_part or '0') + '.' + (frac_part or '0')
-                base_value = float(decimal_point_value)
-                implicit_suffix = mid_letter.upper()
-                if implicit_suffix == 'R':
-                    factor = 1.0
-                elif implicit_suffix == 'K':
-                    factor = 1e3
-                elif implicit_suffix == 'M':
-                    factor = 1e6
-                elif implicit_suffix == 'G':
-                    factor = 1e9
-                else:
-                    factor = 1.0
-                return base_value * factor
-        # Otherwise: standard number with optional suffix at end (case sensitive for M vs m)
-        # Extract numeric part (with optional decimal) and suffix
-        num_match = re.fullmatch(r'([+-]?\d+(?:\.\d+)?)([uUµnNmMkKgG]?)', piece)
-        if not num_match:
+        try:
+            return parse_value(piece)
+        except Exception:
             raise ValueError(f'Invalid resistance: "{token}"')
-        number_str, suffix = num_match.groups()
-        base = float(number_str)
-        # Suffix map: honor case: M=mega, m=milli
-        suffix_map = {
-            '': 1.0,
-            'R': 1.0, 'r': 1.0,
-            'k': 1e3, 'K': 1e3,
-            'M': 1e6,
-            'G': 1e9, 'g': 1e9,
-            'm': 1e-3,
-            'u': 1e-6, 'U': 1e-6, 'µ': 1e-6,
-            'n': 1e-9, 'N': 1e-9,
-        }
-        factor = suffix_map.get(suffix, None)
-        if factor is None:
-            # If we had 'Ω' or other trailing symbols, strip and retry quickly
-            cleaned = piece.replace('Ω', '')
-            if cleaned != piece:
-                return self.parse_one_resistance(cleaned)
-            raise ValueError(f'Invalid suffix in: "{token}"')
-        return base * factor
 
     # ---------- compute ----------
     def compute_equivalent_resistance(self):

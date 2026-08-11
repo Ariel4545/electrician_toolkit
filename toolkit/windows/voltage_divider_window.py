@@ -5,6 +5,7 @@ import math
 from toolkit.windows.tool_window import tool_window
 from toolkit.windows.smart_entry import SmartEntry
 from toolkit.utils.parsing import parse_value, format_value
+from toolkit.utils.electric_utils import e24_base_series, find_nearest_e24
 from tkinter import filedialog
 try:
     from PIL import Image
@@ -12,13 +13,6 @@ try:
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
-
-# E24 Series Base (1.0 to 9.1)
-_E24_BASE = [
-    1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 
-    2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 
-    6.8, 7.5, 8.2, 9.1
-]
 
 class voltage_divider_window(tool_window):
     def __init__(self, master_root):
@@ -187,7 +181,7 @@ class voltage_divider_window(tool_window):
             seen_pairs = set()
             
             for decade in decades:
-                for base in _E24_BASE:
+                for base in e24_base_series:
                     r2_val = base * decade
                     
                     # ratio = r2 / (r1 + r2)  => r1 + r2 = r2 / ratio => r1 = (r2 / ratio) - r2
@@ -196,7 +190,7 @@ class voltage_divider_window(tool_window):
                     r1_ideal = r2_val * ( (1.0/ratio) - 1.0 )
                     
                     # Find closest E24 for r1_ideal
-                    r1_std = self._find_nearest_e24(r1_ideal)
+                    r1_std = find_nearest_e24(r1_ideal)
                     
                     # Calculate actual Vout
                     actual_vout = vin * (r2_val / (r1_std + r2_val))
@@ -235,13 +229,6 @@ class voltage_divider_window(tool_window):
         except Exception as e:
             self.rev_results.delete("1.0", "end")
             self.rev_results.insert("end", f"Error: {e}")
-
-    def _find_nearest_e24(self, val):
-        if val <= 0: return 1.0
-        decade = 10 ** int(math.floor(math.log10(val)))
-        norm = val / decade
-        closest = min(_E24_BASE, key=lambda x: abs(x - norm))
-        return closest * decade
 
     # ------------------ SHARED DRAWING ------------------
     def _draw_schematic(self, canvas, vin=None, r1=None, r2=None, vout=None):

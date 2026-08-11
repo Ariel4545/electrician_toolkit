@@ -1,104 +1,19 @@
-import re
-import math
-from typing import Optional, List, Tuple
+from typing import Optional, List
 
 import customtkinter as ctk
 from tkinter import filedialog
 from toolkit.windows.smart_entry import SmartEntry
+from toolkit.utils.resistor_codes import (
+    digit_colors, multiplier_colors, tolerance_colors, tempco_colors,
+    color_names, hex_from_name, format_ohms_si, tolerance_bounds,
+    decode_bands, bands_for_value, decode_smd
+)
 try:
     from PIL import Image
     import io
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
-
-# Color tables aligned with common resistor standards
-_DIGIT_COLORS = [
-    ("Black", "#000000", 0),
-    ("Brown", "#8B4513", 1),
-    ("Red", "#FF0000", 2),
-    ("Orange", "#FF8C00", 3),
-    ("Yellow", "#FFD700", 4),
-    ("Green", "#008000", 5),
-    ("Blue", "#0000FF", 6),
-    ("Violet", "#8A2BE2", 7),
-    ("Gray", "#808080", 8),
-    ("White", "#FFFFFF", 9),
-]
-
-_MULTIPLIER_COLORS = [
-    ("Silver", "#C0C0C0", 1e-2),
-    ("Gold", "#D4AF37", 1e-1),
-    ("Black", "#000000", 1e0),
-    ("Brown", "#8B4513", 1e1),
-    ("Red", "#FF0000", 1e2),
-    ("Orange", "#FF8C00", 1e3),
-    ("Yellow", "#FFD700", 1e4),
-    ("Green", "#008000", 1e5),
-    ("Blue", "#0000FF", 1e6),
-    ("Violet", "#8A2BE2", 1e7),
-    ("Gray", "#808080", 1e8),
-    ("White", "#FFFFFF", 1e9),
-]
-
-_TOLERANCE_COLORS = [
-    ("None", None, 0.20),
-    ("Brown", "#8B4513", 0.01),
-    ("Red", "#FF0000", 0.02),
-    ("Green", "#008000", 0.005),
-    ("Blue", "#0000FF", 0.0025),
-    ("Violet", "#8A2BE2", 0.001),
-    ("Gray", "#808080", 0.0005),
-    ("Gold", "#D4AF37", 0.05),
-    ("Silver", "#C0C0C0", 0.10),
-]
-
-_TEMPCO_COLORS = [
-    ("None", None, None),
-    ("Brown", "#8B4513", 100),
-    ("Red", "#FF0000", 50),
-    ("Orange", "#FF8C00", 15),
-    ("Yellow", "#FFD700", 25),
-    ("Blue", "#0000FF", 10),
-    ("Violet", "#8A2BE2", 5),
-]
-
-_EIA96_CODES = {
-    '01': 100, '02': 102, '03': 105, '04': 107, '05': 110, '06': 113, '07': 115, '08': 118, '09': 121, '10': 124,
-    '11': 127, '12': 130, '13': 133, '14': 137, '15': 140, '16': 143, '17': 147, '18': 150, '19': 154, '20': 158,
-    '21': 162, '22': 165, '23': 169, '24': 174, '25': 178, '26': 182, '27': 187, '28': 191, '29': 196, '30': 200,
-    '31': 205, '32': 210, '33': 215, '34': 221, '35': 226, '36': 232, '37': 237, '38': 243, '39': 249, '40': 255,
-    '41': 261, '42': 267, '43': 274, '44': 280, '45': 287, '46': 294, '47': 301, '48': 309, '49': 316, '50': 324,
-    '51': 332, '52': 340, '53': 348, '54': 357, '55': 365, '56': 374, '57': 383, '58': 392, '59': 402, '60': 412,
-    '61': 422, '62': 432, '63': 442, '64': 453, '65': 464, '66': 475, '67': 487, '68': 499, '69': 511, '70': 523,
-    '71': 536, '72': 549, '73': 562, '74': 576, '75': 590, '76': 604, '77': 619, '78': 634, '79': 649, '80': 665,
-    '81': 681, '82': 698, '83': 715, '84': 732, '85': 750, '86': 768, '87': 787, '88': 806, '89': 825, '90': 845,
-    '91': 866, '92': 887, '93': 909, '94': 931, '95': 953, '96': 976
-}
-_EIA96_MULTIPLIERS = {
-    'Y': 0.01, 'X': 0.1, 'A': 1, 'B': 10, 'C': 100, 'D': 1000, 'E': 10000, 'F': 100000
-}
-
-def _color_names(options) -> List[str]:
-    return [n for (n, _hex, _v) in options]
-
-def _digit_from_name(name: str) -> Optional[int]:
-    for n, _hex, v in _DIGIT_COLORS:
-        if n == name:
-            return int(v)
-    return None
-
-def _mult_from_name(name: str) -> Optional[float]:
-    for n, _hex, v in _MULTIPLIER_COLORS:
-        if n == name:
-            return float(v)
-    return None
-
-def _tol_from_name(name: str) -> Optional[float]:
-    for n, _hex, v in _TOLERANCE_COLORS:
-        if n == name:
-            return float(v)
-    return None
 
 class resistor_colors_window(ctk.CTkToplevel):
     def __init__(self, master_root):
@@ -341,23 +256,23 @@ class resistor_colors_window(ctk.CTkToplevel):
             return cb
 
         if bands == 4:
-            add_selector("Digit 1", _color_names(_DIGIT_COLORS), 1)
-            add_selector("Digit 2", _color_names(_DIGIT_COLORS), 0)
-            add_selector("Multiplier", _color_names(_MULTIPLIER_COLORS), 3)
-            add_selector("Tolerance", _color_names(_TOLERANCE_COLORS), 7)
+            add_selector("Digit 1", color_names(digit_colors), 1)
+            add_selector("Digit 2", color_names(digit_colors), 0)
+            add_selector("Multiplier", color_names(multiplier_colors), 3)
+            add_selector("Tolerance", color_names(tolerance_colors), 7)
         elif bands == 5:
-            add_selector("Digit 1", _color_names(_DIGIT_COLORS), 1)
-            add_selector("Digit 2", _color_names(_DIGIT_COLORS), 0)
-            add_selector("Digit 3", _color_names(_DIGIT_COLORS), 0)
-            add_selector("Multiplier", _color_names(_MULTIPLIER_COLORS), 2)
-            add_selector("Tolerance", _color_names(_TOLERANCE_COLORS), 1)
+            add_selector("Digit 1", color_names(digit_colors), 1)
+            add_selector("Digit 2", color_names(digit_colors), 0)
+            add_selector("Digit 3", color_names(digit_colors), 0)
+            add_selector("Multiplier", color_names(multiplier_colors), 2)
+            add_selector("Tolerance", color_names(tolerance_colors), 1)
         else:
-            add_selector("Digit 1", _color_names(_DIGIT_COLORS), 1)
-            add_selector("Digit 2", _color_names(_DIGIT_COLORS), 0)
-            add_selector("Digit 3", _color_names(_DIGIT_COLORS), 0)
-            add_selector("Multiplier", _color_names(_MULTIPLIER_COLORS), 2)
-            add_selector("Tolerance", _color_names(_TOLERANCE_COLORS), 1)
-            add_selector("Tempco", _color_names(_TEMPCO_COLORS), 0)
+            add_selector("Digit 1", color_names(digit_colors), 1)
+            add_selector("Digit 2", color_names(digit_colors), 0)
+            add_selector("Digit 3", color_names(digit_colors), 0)
+            add_selector("Multiplier", color_names(multiplier_colors), 2)
+            add_selector("Tolerance", color_names(tolerance_colors), 1)
+            add_selector("Tempco", color_names(tempco_colors), 0)
 
         self._selectors_inner.grid_columnconfigure(1, weight=1)
         self.update_color_preview()
@@ -417,12 +332,6 @@ class resistor_colors_window(ctk.CTkToplevel):
         self.canvas.create_oval(x1-rad, y1, x1+rad, y2, fill=body_color, outline=body_color)
         self.canvas.create_oval(x2-rad, y1, x2+rad, y2, fill=body_color, outline=body_color)
         
-        def get_color(name):
-             for coll in (_DIGIT_COLORS, _MULTIPLIER_COLORS, _TOLERANCE_COLORS, _TEMPCO_COLORS):
-                 for n, hx, _ in coll:
-                     if n == name: return hx
-             return "#333" if name != "None" else ""
-
         n_bands = len(band_names)
         if n_bands == 4:
             positions = [0.25, 0.4, 0.55, 0.8]
@@ -432,7 +341,7 @@ class resistor_colors_window(ctk.CTkToplevel):
             positions = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9]
             
         for i, name in enumerate(band_names):
-            c = get_color(name)
+            c = hex_from_name(name)
             if not c: continue
             px = x1 + positions[i] * body_w
             bw = body_w * 0.08
@@ -444,34 +353,16 @@ class resistor_colors_window(ctk.CTkToplevel):
             return
         count = len(bands)
         try:
-            if count == 4:
-                d1 = _digit_from_name(bands[0])
-                d2 = _digit_from_name(bands[1])
-                mult = _mult_from_name(bands[2])
-                tol = _tol_from_name(bands[3])
-                if None in (d1, d2, mult, tol):
-                    raise ValueError("Incomplete selection")
-                value = (d1 * 10 + d2) * mult
-            elif count in (5, 6):
-                d1 = _digit_from_name(bands[0])
-                d2 = _digit_from_name(bands[1])
-                d3 = _digit_from_name(bands[2])
-                mult = _mult_from_name(bands[3])
-                tol = _tol_from_name(bands[4])
-                if None in (d1, d2, d3, mult, tol):
-                    raise ValueError("Incomplete selection")
-                value = (d1 * 100 + d2 * 10 + d3) * mult
-            else:
-                raise ValueError("Unsupported band count")
+            value, tol = decode_bands(bands)
 
-            v_str = self.format_ohms_si(value)
-            lo, hi = self.compute_tolerance_bounds(value, tol)
+            v_str = format_ohms_si(value)
+            lo, hi = tolerance_bounds(value, tol)
             tol_pct = tol * 100.0
 
             lines = [
                 f"Value: {v_str}",
                 f"Tolerance: ±{tol_pct:.2f}%",
-                f"Bounds: {self.format_ohms_si(lo)} … {self.format_ohms_si(hi)}",
+                f"Bounds: {format_ohms_si(lo)} … {format_ohms_si(hi)}",
                 f"Bands: {' | '.join(bands)}",
             ]
             if count == 6:
@@ -485,83 +376,6 @@ class resistor_colors_window(ctk.CTkToplevel):
             self.output_textbox.delete("1.0", "end")
             self.output_textbox.insert("end", f"Error: {e}")
 
-    def parse_ohms_text(self, text: str) -> Optional[float]:
-        if not text:
-            return None
-        s = text.strip().replace("Ω", "").replace("ohm", "").replace("Ohm", "").replace("OHM", "")
-        m = re.match(r"^\s*([0-9]*\.?[0-9]+)\s*([kKmMgG]?)\s*$", s)
-        if m:
-            val = float(m.group(1))
-            mult = {"": 1.0, "k": 1e3, "m": 1e6, "g": 1e9}[m.group(2).lower()]
-            return val * mult
-        m2 = re.match(r"^\s*([0-9]*\.?[0-9]+)\s*[rR]\s*$", s)
-        if m2:
-            return float(m2.group(1))
-        try:
-            return float(s)
-        except Exception:
-            return None
-
-    def _nearest_multiplier_color(self, ohms: float, digits: int) -> Tuple[str, float]:
-        targets = (10.0, 99.9) if digits == 2 else (100.0, 999.9)
-        best = None
-        for n, _hex, m in _MULTIPLIER_COLORS:
-            sig = ohms / m
-            if sig < targets[0]:
-                dist = targets[0] - sig
-            elif sig > targets[1]:
-                dist = sig - targets[1]
-            else:
-                dist = 0.0
-            if best is None or dist < best[0]:
-                best = (dist, n, m)
-        return best[1], best[2]
-
-    def compute_bands_from_value(self, ohms: float, bands: int) -> Tuple[List[str], float]:
-        if ohms <= 0:
-            return [], 0.0
-
-        if bands == 4:
-            target_low, target_high, digits = 10.0, 99.9, 2
-        else:
-            target_low, target_high, digits = 100.0, 999.9, 3
-
-        chosen = None
-        for n, _hex, m in sorted(_MULTIPLIER_COLORS, key=lambda x: x[2]):
-            sig = ohms / m
-            if target_low <= sig <= target_high:
-                chosen = (n, m)
-                break
-        if chosen is None:
-            chosen = self._nearest_multiplier_color(ohms, digits)
-        if isinstance(chosen, tuple) and len(chosen) == 2:
-            mult_name, mult_val = chosen
-        else:
-            mult_name, mult_val = chosen[0], chosen[1]
-
-        sig = ohms / mult_val
-        sig_rounded = int(round(sig))
-
-        if digits == 2 and sig_rounded >= 100:
-            mult_name, mult_val = self._nearest_multiplier_color(ohms * 0.1, digits)
-            sig_rounded = int(round(ohms / mult_val))
-        if digits == 3 and sig_rounded >= 1000:
-            mult_name, mult_val = self._nearest_multiplier_color(ohms * 0.1, digits)
-            sig_rounded = int(round(ohms / mult_val))
-
-        s = str(sig_rounded).zfill(digits)
-        def dcolor(ch: str) -> str:
-            d = int(ch)
-            return _DIGIT_COLORS[d][0]
-
-        names: List[str] = []
-        if digits == 2:
-            names.extend([dcolor(s[0]), dcolor(s[1])])
-        else:
-            names.extend([dcolor(s[0]), dcolor(s[1]), dcolor(s[2])])
-        names.append(mult_name)
-        return names, mult_val
-
     def find_bands_for_value(self):
         value = self.reverse_value_entry.get_value()
         if value is None:
@@ -573,28 +387,7 @@ class resistor_colors_window(ctk.CTkToplevel):
         except Exception:
             bands = 5
 
-        names, _mult = self.compute_bands_from_value(value, bands)
-        tol_map = {
-            "0.05%": "Gray",
-            "0.1%": "Violet",
-            "0.25%": "Blue",
-            "0.5%": "Green",
-            "1%": "Brown",
-            "2%": "Red",
-            "5%": "Gold",
-            "10%": "Silver",
-            "20%": "None",
-        }
-        tol_name = tol_map.get(self.reverse_tolerance_text.get().strip(), "Gold")
-
-        if bands == 4:
-            names = names[:3]
-            names.append(tol_name)
-        elif bands in (5, 6):
-            names = names[:4]
-            names.append(tol_name)
-            if bands == 6:
-                names.append("None")
+        names = bands_for_value(value, bands, self.reverse_tolerance_text.get())
 
         self.reverse_found_bands = names
         self.reverse_found_label.configure(text=f"Found: {' | '.join(names)}")
@@ -740,28 +533,6 @@ class resistor_colors_window(ctk.CTkToplevel):
         except Exception:
             pass
 
-    def format_ohms_si(self, ohms: float) -> str:
-        if ohms is None:
-            return "—"
-        v = abs(ohms)
-        if v >= 1e9:
-            return f"{ohms/1e9:.6g} GΩ"
-        if v >= 1e6:
-            return f"{ohms/1e6:.6g} MΩ"
-        if v >= 1e3:
-            return f"{ohms/1e3:.6g} kΩ"
-        if v >= 1:
-            return f"{ohms:.6g} Ω"
-        if v >= 1e-3:
-            return f"{ohms/1e-3:.6g} mΩ"
-        if v >= 1e-6:
-            return f"{ohms/1e-6:.6g} µΩ"
-        return f"{ohms:.6g} Ω"
-
-    def compute_tolerance_bounds(self, value: float, tolerance: float) -> Tuple[float, float]:
-        delta = abs(value) * float(tolerance)
-        return value - delta, value + delta
-
     def _install_responsive_layout(self):
         def _on_resize(_e=None):
             try:
@@ -795,75 +566,28 @@ class resistor_colors_window(ctk.CTkToplevel):
     def _compute_smd(self):
         text = self.smd_code_text.get().upper().strip()
         mode = self.smd_type.get()
-        
+
         self.smd_result_box.configure(state="normal")
         self.smd_result_box.delete("1.0", "end")
         self._draw_smd_visual()
-        
+
         if not text:
             self.smd_result_box.configure(state="disabled")
             return
-            
-        value_ohm = None
-        tol_str = ""
-        desc = ""
-        
-        try:
-            if mode in ("Auto", "EIA-96") and len(text) == 3 and text[:2].isdigit() and text[2].isalpha():
-                code = text[:2]
-                mult_char = text[2]
-                if code in _EIA96_CODES and mult_char in _EIA96_MULTIPLIERS:
-                    base = _EIA96_CODES[code]
-                    mult = _EIA96_MULTIPLIERS[mult_char]
-                    value_ohm = base * mult
-                    tol_str = "±1%"
-                    desc = f"EIA-96: Code {code} ({base}) x {mult}"
-            
-            if value_ohm is None and mode in ("Auto", "3-Digit"):
-                if re.match(r'^\d{3}$', text):
-                    d1 = int(text[0])
-                    d2 = int(text[1])
-                    mult = int(text[2])
-                    value_ohm = (d1 * 10 + d2) * (10 ** mult)
-                    tol_str = "±5%"
-                    desc = "3-Digit Standard"
-                elif 'R' in text and len(text) <= 4:
-                     val_str = text.replace('R', '.')
-                     try:
-                          value_ohm = float(val_str)
-                          tol_str = "±5%"
-                          desc = "3-Digit (R decimal)"
-                     except: pass
-            
-            if value_ohm is None and mode in ("Auto", "4-Digit"):
-                if re.match(r'^\d{4}$', text):
-                     d1 = int(text[0])
-                     d2 = int(text[1])
-                     d3 = int(text[2])
-                     mult = int(text[3])
-                     value_ohm = (d1 * 100 + d2 * 10 + d3) * (10 ** mult)
-                     tol_str = "±1%"
-                     desc = "4-Digit Precision"
-            
-            if value_ohm is None and "R" in text:
-                 try:
-                     val_str = text.replace('R', '.')
-                     value_ohm = float(val_str)
-                     if len(text) == 4:
-                          tol_str = "±1%"
-                          desc = "4-Digit (R decimal)"
-                 except: pass
 
-            if value_ohm is not None:
-                fmt_val = self.format_ohms_si(value_ohm)
+        try:
+            decoded = decode_smd(text, mode)
+            if decoded is not None:
+                value_ohm, tol_str, desc = decoded
+                fmt_val = format_ohms_si(value_ohm)
                 res = f"Value: {fmt_val}\nTolerance: {tol_str}\nType: {desc}"
                 self.smd_result_box.insert("end", res)
             else:
                 self.smd_result_box.insert("end", "Unknown Code or Format")
-                
+
         except Exception as e:
             self.smd_result_box.insert("end", f"Error: {e}")
-            
+
         self.smd_result_box.configure(state="disabled")
 
     def _draw_smd_visual(self):
